@@ -87,6 +87,23 @@ func token(dataDir string, log *slog.Logger) (string, error) {
 // handlers mounts more handlers behind the token; MCP adds itself here.
 var handlers = map[string]func(svc *app.Service) nethttp.Handler{}
 
+func healthcheck() error {
+	addr := env("MERGEFS_ADDR", ":8080")
+	if strings.HasPrefix(addr, ":") {
+		addr = "127.0.0.1" + addr
+	}
+	c := nethttp.Client{Timeout: 4 * time.Second}
+	res, err := c.Get("http://" + addr + "/healthz")
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != nethttp.StatusOK {
+		return fmt.Errorf("healthz: %s", res.Status)
+	}
+	return nil
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "mergefs:", err)
@@ -95,9 +112,14 @@ func main() {
 }
 
 func run() error {
-	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
-		fmt.Println(version)
-		return nil
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "version", "--version":
+			fmt.Println(version)
+			return nil
+		case "healthcheck": // for the image's HEALTHCHECK: distroless has no shell or curl
+			return healthcheck()
+		}
 	}
 	level := slog.LevelInfo
 	if env("MERGEFS_LOG", "info") == "debug" {

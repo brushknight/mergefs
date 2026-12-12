@@ -26,3 +26,33 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
+
+  mergefs:
+    image: mergefs:latest
+    build: ..
+    container_name: mergefs
+    restart: always
+    ports: ["${PORT:-8080}:8080"]
+    environment:
+      MERGEFS_TOKEN: ${MERGEFS_TOKEN:-} # empty: made on the first start, kept in the data volume, printed once
+      MERGEFS_MEDIA: /host/${MEDIA_NAME:-media} # checked by /healthz
+      # optional tuning; empty takes the default
+      MERGEFS_SETTLE: ${MERGEFS_SETTLE:-}                           # 60s: a new file is copied once quiet this long
+      MERGEFS_RECENT: ${MERGEFS_RECENT:-}                           # 10m: "to slow" skips files changed this recently
+      MERGEFS_COPY_LIMIT_MBPS: ${MERGEFS_COPY_LIMIT_MBPS:-}         # 0: copies at full speed (idle IO priority)
+      MERGEFS_FAST_MARGIN_PERCENT: ${MERGEFS_FAST_MARGIN_PERCENT:-} # 5: free space a move to fast leaves...
+      MERGEFS_FAST_MARGIN_GB: ${MERGEFS_FAST_MARGIN_GB:-}           # 50: ...the smaller of the two
+    volumes:
+      - ${FAST}:/branches/fast
+      - ${SLOW}:/branches/slow # the service writes the slow branch directly, never through the merged folder
+      - mergefs-data:/data # the index and the token: back it up (rebuilding re-hashes every slow copy)
+      # read-only, only to check the merged folder; rslave so a remount by mergefs-mount shows here too
+      - type: bind
+        source: ${MEDIA_PARENT}
+        target: /host
+        read_only: true
+        bind:
+          propagation: rslave
+
+volumes:
+  mergefs-data:
