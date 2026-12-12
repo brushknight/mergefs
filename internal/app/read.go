@@ -32,7 +32,7 @@ func (s *Service) Drives(context.Context) ([]in.Drive, error) {
 		if err != nil {
 			return nil, err
 		}
-		ds = append(ds, in.Drive{Name: string(d.loc), Path: d.path, Space: sp})
+		ds = append(ds, in.Drive{Name: string(d.loc), Path: d.path, Total: sp.Total, Used: sp.Used, Free: sp.Free})
 	}
 	return ds, nil
 }

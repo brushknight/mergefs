@@ -20,6 +20,6 @@ type Counts struct {
 // Event is what the service tells listeners (the UI's live updates).
 type Event struct {
 	Type string // "job", "file", "drives", "scan"
-	Job  *Job   `json:",omitempty"`
-	Path string `json:",omitempty"`
+	Job  *Job
+	Path string
 }

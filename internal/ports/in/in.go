@@ -23,9 +23,11 @@ var (
 
 // Drive is one branch's capacity.
 type Drive struct {
-	Name string `json:"name"` // fast or slow
-	Path string `json:"path"`
-	domain.Space
+	Name  string `json:"name"` // fast or slow
+	Path  string `json:"path"`
+	Total int64  `json:"total"`
+	Used  int64  `json:"used"`
+	Free  int64  `json:"free"`
 }
 
 // JobBrief is a job as a tree entry shows it.
@@ -125,4 +127,9 @@ type Storage interface {
 // Changes is what the watcher calls when something under path changed on fast.
 type Changes interface {
 	Touch(path string)
+}
+
+// Events is the live feed the server-sent events stream reads.
+type Events interface {
+	Subscribe() (<-chan domain.Event, func())
 }
