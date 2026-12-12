@@ -1,0 +1,163 @@
+package domain
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestCleanPath(t *testing.T) {
+	for in, want := range map[string]string{"": "", "/": "", "a/b": "a/b", "/a//b/": "a/b", "./a/./b": "a/b"} {
+		if got, ok := CleanPath(in); !ok || got != want {
+			t.Errorf("CleanPath(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+	for _, bad := range []string{"..", "a/../..", "../x", "a/..", "a\x00b", `a\b`} {
+		if _, ok := CleanPath(bad); ok {
+			t.Errorf("CleanPath(%q) accepted", bad)
+		}
+	}
+}
+
+func TestUnder(t *testing.T) {
+	cases := []struct {
+		p, dir string
+		want   bool
+	}{{"a/b", "a", true}, {"a", "a", true}, {"ab", "a", false}, {"a/b", "", true}, {"a0", "a", false}}
+	for _, c := range cases {
+		if Under(c.p, c.dir) != c.want {
+			t.Errorf("Under(%q, %q) != %v", c.p, c.dir, c.want)
+		}
+	}
+}
+
+func TestState(t *testing.T) {
+	h := []byte{1}
+	cases := []struct {
+		f    File
+		want State
+	}{
+		{File{OnFast: true}, StateNew},
+		{File{OnFast: true, OnSlow: true, Blake3: h}, StateReady},
+		{File{OnFast: true, OnSlow: true, Blake3: h, SlowStale: true}, StateChanged},
+		{File{OnSlow: true, Blake3: h}, StateStored},
+		{File{OnSlow: true}, StateUnverified},
+	}
+	for _, c := range cases {
+		if got := c.f.State(); got != c.want {
+			t.Errorf("%+v: %s, want %s", c.f, got, c.want)
+		}
+	}
+}
+
+func TestCheckToSlow(t *testing.T) {
+	now := time.Unix(10000, 0)
+	old := now.Add(-time.Hour).UnixNano()
+	fresh := now.Add(-time.Minute).UnixNano()
+	f := File{OnFast: true, MtimeNs: old}
+	if err := CheckToSlow(f, false, now, 10*time.Minute, false); err != nil {
+		t.Fatal(err)
+	}
+	pinned := f
+	pinned.Pinned = true
+	if err := CheckToSlow(pinned, false, now, 10*time.Minute, true); !errors.Is(err, ErrPinned) {
+		t.Errorf("pinned: %v", err)
+	}
+	if err := CheckToSlow(f, true, now, 10*time.Minute, true); !errors.Is(err, ErrFastOnly) {
+		t.Errorf("fast only: %v", err)
+	}
+	f.MtimeNs = fresh
+	if err := CheckToSlow(f, false, now, 10*time.Minute, false); !errors.Is(err, ErrChangedRecently) {
+		t.Errorf("recent: %v", err)
+	}
+	if err := CheckToSlow(f, false, now, 10*time.Minute, true); err != nil {
+		t.Errorf("recent, forced: %v", err)
+	}
+	if err := CheckToSlow(File{OnSlow: true}, false, now, 0, true); !errors.Is(err, ErrNotOnFast) {
+		t.Errorf("not on fast: %v", err)
+	}
+}
+
+func TestCanDropFast(t *testing.T) {
+	h := []byte{1, 2}
+	other := []byte{9}
+	f := File{OnFast: true, OnSlow: true, Blake3: h, Size: 5, MtimeNs: 7}
+	st := Stat{Size: 5, MtimeNs: 7}
+	if err := CanDropFast(f, st, h, h); err != nil {
+		t.Fatal(err)
+	}
+	if err := CanDropFast(f, Stat{Size: 5, MtimeNs: 8}, h, h); !errors.Is(err, ErrFastChanged) {
+		t.Errorf("changed: %v", err)
+	}
+	if err := CanDropFast(f, st, h, other); !errors.Is(err, ErrHashMismatch) {
+		t.Errorf("slow differs: %v", err)
+	}
+	if err := CanDropFast(f, st, other, h); !errors.Is(err, ErrHashMismatch) {
+		t.Errorf("fast differs: %v", err)
+	}
+	stale := f
+	stale.SlowStale = true
+	if err := CanDropFast(stale, st, h, h); !errors.Is(err, ErrNoSafeCopy) {
+		t.Errorf("stale: %v", err)
+	}
+	nohash := f
+	nohash.Blake3 = nil
+	if err := CanDropFast(nohash, st, nil, nil); !errors.Is(err, ErrNoSafeCopy) {
+		t.Errorf("no hash: %v", err)
+	}
+}
+
+func TestCanReplaceSlow(t *testing.T) {
+	if !CanReplaceSlow(File{}, false) {
+		t.Error("nothing there")
+	}
+	if CanReplaceSlow(File{OnFast: true}, true) {
+		t.Error("an unknown slow file must never be replaced")
+	}
+	if CanReplaceSlow(File{OnSlow: true}, true) {
+		t.Error("a current slow copy must never be replaced")
+	}
+	if !CanReplaceSlow(File{OnSlow: true, SlowStale: true}, true) {
+		t.Error("a stale slow copy is replaced")
+	}
+}
+
+func TestMargin(t *testing.T) {
+	m := Margin{Percent: 5, Bytes: 50 << 30}
+	if got := m.For(500 << 30); got != 25<<30 {
+		t.Errorf("small drive: %d", got)
+	}
+	if got := m.For(4 << 40); got != 50<<30 {
+		t.Errorf("big drive: %d", got)
+	}
+	if err := CheckRoom(100, 200, 1000, Margin{Percent: 10}); err != nil {
+		t.Error(err)
+	}
+	if err := CheckRoom(101, 200, 1000, Margin{Percent: 10}); !errors.Is(err, ErrNoRoom) {
+		t.Errorf("no room: %v", err)
+	}
+}
+
+func TestNeedsProtect(t *testing.T) {
+	now := time.Unix(10000, 0)
+	settled := now.Add(-2 * time.Minute).UnixNano()
+	f := File{OnFast: true, MtimeNs: settled}
+	if !NeedsProtect(f, false, now, time.Minute) {
+		t.Error("new and settled")
+	}
+	if NeedsProtect(f, true, now, time.Minute) {
+		t.Error("fast only")
+	}
+	f.MtimeNs = now.UnixNano()
+	if NeedsProtect(f, false, now, time.Minute) {
+		t.Error("still changing")
+	}
+	r := File{OnFast: true, OnSlow: true, Blake3: []byte{1}, MtimeNs: settled}
+	if NeedsProtect(r, false, now, time.Minute) {
+		t.Error("ready")
+	}
+	r.SlowStale = true
+	if !NeedsProtect(r, false, now, time.Minute) {
+		t.Error("changed after protect")
+	}
+}
