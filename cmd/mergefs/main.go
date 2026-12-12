@@ -23,6 +23,7 @@ import (
 	fsa "github.com/brushknight/mergefs/internal/adapters/fs"
 	"github.com/brushknight/mergefs/internal/adapters/hash"
 	"github.com/brushknight/mergefs/internal/adapters/http"
+	"github.com/brushknight/mergefs/internal/adapters/mcp"
 	"github.com/brushknight/mergefs/internal/adapters/sqlite"
 	"github.com/brushknight/mergefs/internal/adapters/watch"
 	"github.com/brushknight/mergefs/internal/app"
@@ -83,9 +84,6 @@ func token(dataDir string, log *slog.Logger) (string, error) {
 	fmt.Fprintf(os.Stderr, "\n    mergefs token: %s\n\n", t)
 	return t, nil
 }
-
-// handlers mounts more handlers behind the token; MCP adds itself here.
-var handlers = map[string]func(svc *app.Service) nethttp.Handler{}
 
 func healthcheck() error {
 	addr := env("MERGEFS_ADDR", ":8080")
@@ -183,10 +181,7 @@ func run() error {
 		Mount: fsa.Mount{Path: env("MERGEFS_MEDIA", "")},
 	}, log)
 
-	extra := map[string]nethttp.Handler{}
-	for pattern, h := range handlers {
-		extra[pattern] = h(svc)
-	}
+	extra := map[string]nethttp.Handler{"/mcp": mcp.Handler(svc, version)}
 	srv := &nethttp.Server{
 		Addr:              env("MERGEFS_ADDR", ":8080"),
 		Handler:           http.New(svc, broker, tok, log, extra),

@@ -18,3 +18,4 @@
 /deploy/.env
 *.test
 .DS_Store
+/web/*.tsbuildinfo
