@@ -1,8 +1,8 @@
-# Tiers: make test (Go tests on this machine), make test-linux (the same in a Linux container: the copier's
+# mergefs: make test (Go tests on this machine), make test-linux (the same in a Linux container: the copier's
 # Linux-only calls), make web, make build, make image, make test-mount, make e2e.
 GO_IMAGE ?= golang:1.26-bookworm
-IMAGE ?= tiers:latest
-MOUNT_IMAGE ?= tiers-mount:latest
+IMAGE ?= mergefs:latest
+MOUNT_IMAGE ?= mergefs-mount:latest
 PLATFORMS ?= linux/amd64,linux/arm64
 
 .PHONY: test test-linux test-mount web build image image-multiarch e2e clean
@@ -12,7 +12,7 @@ test:
 	go test ./...
 
 test-linux:
-	docker run --rm -v $(CURDIR):/src -w /src -v tiers-gomod:/go/pkg/mod $(GO_IMAGE) sh -c 'go vet ./... && go test ./...'
+	docker run --rm -v $(CURDIR):/src -w /src -v mergefs-gomod:/go/pkg/mod $(GO_IMAGE) sh -c 'go vet ./... && go test ./...'
 
 test-mount:
 	deploy/mount/test/run.sh
@@ -23,7 +23,7 @@ web:
 	cp -R web/dist/. internal/adapters/http/dist/
 
 build: web
-	CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/tiers ./cmd/tiers
+	CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o bin/mergefs ./cmd/mergefs
 
 image:
 	docker build -t $(IMAGE) .

@@ -1,10 +1,10 @@
-# Tiers: the merged folder (tiers-mount) and the service (tiers). Paths come from .env (see .env.example):
+# mergefs: the merged folder (mergefs-mount) and the service (mergefs). Paths come from .env (see .env.example):
 #   docker compose --env-file .env up -d
 services:
-  tiers-mount:
-    image: tiers-mount:latest
+  mergefs-mount:
+    image: mergefs-mount:latest
     build: ./mount
-    container_name: tiers-mount
+    container_name: mergefs-mount
     restart: always
     cap_add: [SYS_ADMIN]
     devices: [/dev/fuse]
@@ -20,9 +20,9 @@ services:
         bind:
           propagation: rshared
     environment:
-      TIERS_MEDIA_NAME: ${MEDIA_NAME:-media}
+      MERGEFS_MEDIA_NAME: ${MEDIA_NAME:-media}
     healthcheck:
-      test: ["CMD-SHELL", "mountpoint -q /host/$${TIERS_MEDIA_NAME:-media} && ls /host/$${TIERS_MEDIA_NAME:-media} >/dev/null"]
+      test: ["CMD-SHELL", "mountpoint -q /host/$${MERGEFS_MEDIA_NAME:-media} && ls /host/$${MERGEFS_MEDIA_NAME:-media} >/dev/null"]
       interval: 30s
       timeout: 10s
       retries: 3

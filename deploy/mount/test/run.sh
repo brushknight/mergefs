@@ -1,10 +1,10 @@
 #!/bin/sh
-# Tests tiers-mount on a throwaway Docker host: a privileged docker:dind container plays the host, so the test needs
+# Tests mergefs-mount on a throwaway Docker host: a privileged docker:dind container plays the host, so the test needs
 # only Docker (Docker Desktop's VM is enough) and never touches real disks. Usage: deploy/mount/test/run.sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 deploy=$(cd "$here/../.." && pwd)
-name=tiers-mount-test-host
+name=mergefs-mount-test-host
 docker rm -f "$name" >/dev/null 2>&1 || true
 docker run -d --privileged --name "$name" -v "$deploy:/deploy:ro" docker:27-dind >/dev/null
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT

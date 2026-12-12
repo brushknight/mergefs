@@ -15,7 +15,7 @@ wait_mounted() {
 
 # A host like a NAS: the root shared, so the rshared bind reaches it.
 mount --make-rshared /
-R=/srv/tiers
+R=/srv/mergefs
 M=$R/media
 mkdir -p $R/fast $R/slow
 cp -r /deploy /work
@@ -33,8 +33,8 @@ echo stored > $R/slow/shoot/stored.mov
 echo ready > $R/slow/shoot/ready.mov
 echo ready > $R/fast/shoot/ready.mov
 
-docker compose --env-file .env build -q tiers-mount || { echo "FAIL  build"; exit 1; }
-docker compose --env-file .env up -d tiers-mount >/dev/null 2>&1
+docker compose --env-file .env build -q mergefs-mount || { echo "FAIL  build"; exit 1; }
+docker compose --env-file .env up -d mergefs-mount >/dev/null 2>&1
 check "mounted, and the host sees it (rshared)" wait_mounted
 
 # A second container bound like the service (read-only, rslave), started now: it must see later remounts too.
@@ -85,19 +85,19 @@ mkdir -p $M/renders
 check "render, delete, render again" sh -c "echo v1 > $M/renders/cut.mov && rm $M/renders/cut.mov && echo v2 > $M/renders/cut.mov && grep -q v2 $R/fast/renders/cut.mov"
 
 echo "== restart and kill"
-docker restart tiers-mount >/dev/null
+docker restart mergefs-mount >/dev/null
 check "mounted again after a restart" wait_mounted
 check "the watcher sees the new mount (rslave)" docker exec watcher sh -c "grep -q stored /host/media/shoot/stored.mov"
-docker kill -s KILL tiers-mount >/dev/null
+docker kill -s KILL mergefs-mount >/dev/null
 sleep 1
 if ls $M >/dev/null 2>&1; then echo "info  after a hard kill the mount still answers"; else echo "info  after a hard kill the mount is dead: $(ls $M 2>&1 | tail -1)"; fi
-docker start tiers-mount >/dev/null
+docker start mergefs-mount >/dev/null
 check "mounted again after a hard kill and a start" wait_mounted
 check "the files are all there" sh -c "grep -q stored $M/shoot/stored.mov && grep -q ready $M/shoot/ready.mov"
 check "the watcher sees it again" docker exec watcher sh -c "grep -q stored /host/media/shoot/stored.mov"
-i=0; until [ "$(docker inspect -f '{{.State.Health.Status}}' tiers-mount)" = healthy ]; do i=$((i+1)); [ $i -lt 40 ] || break; sleep 1; done
-check "health check passes" sh -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' tiers-mount)\" = healthy ]"
-docker stop tiers-mount >/dev/null
+i=0; until [ "$(docker inspect -f '{{.State.Health.Status}}' mergefs-mount)" = healthy ]; do i=$((i+1)); [ $i -lt 40 ] || break; sleep 1; done
+check "health check passes" sh -c "[ \"\$(docker inspect -f '{{.State.Health.Status}}' mergefs-mount)\" = healthy ]"
+docker stop mergefs-mount >/dev/null
 check "unmounted cleanly on stop" sh -c "! mountpoint -q $M"
 
 echo

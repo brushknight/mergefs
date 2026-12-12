@@ -4,8 +4,8 @@
 # the host (and anything that shares the folder, like Samba) sees the mount. A mount left dead by a killed container
 # is cleared here before mounting again, and the mount is removed cleanly on stop.
 set -eu
-MNT=/host/${TIERS_MEDIA_NAME:-media}
-OPTS=${TIERS_MOUNT_OPTS:-allow_other,use_ino,cache.files=off,dropcacheonclose=true,category.create=ff,moveonenospc=false,minfreespace=0}
+MNT=/host/${MERGEFS_MEDIA_NAME:-media}
+OPTS=${MERGEFS_MOUNT_OPTS:-allow_other,use_ino,cache.files=off,dropcacheonclose=true,category.create=ff,moveonenospc=false,minfreespace=0}
 
 # only ever a FUSE mount at MNT, never anything else
 unmount() {
@@ -17,6 +17,6 @@ unmount() {
 unmount # a dead mount left by a container that was killed
 mkdir -p "$MNT"
 trap 'unmount; exit 0' TERM INT
-mergerfs -f -o "$OPTS,fsname=tiers" /branches/fast=RW:/branches/slow=RO "$MNT" &
+mergerfs -f -o "$OPTS,fsname=mergefs" /branches/fast=RW:/branches/slow=RO "$MNT" &
 pid=$!
 wait "$pid"
