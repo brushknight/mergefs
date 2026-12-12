@@ -124,7 +124,7 @@ func (s *Service) Tree(ctx context.Context, path string) (in.Tree, error) {
 			if err != nil {
 				return in.Tree{}, err
 			}
-			en.Counts = &c
+			en.Counts = &in.Counts{Files: c.Files, OnFast: c.OnFast, OnSlow: c.OnSlow, Bytes: c.Bytes, FastBytes: c.FastBytes, Pinned: c.Pinned}
 			en.Size = c.Bytes
 			en.FastOnly = t.FastOnly || s.br.FastOnly(p)
 			for jp := range open {

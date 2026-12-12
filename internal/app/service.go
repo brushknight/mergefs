@@ -20,7 +20,7 @@ type Config struct {
 	ScanEvery    time.Duration // full scan of both branches (10 min)
 	RenameWindow time.Duration // a fast copy that vanished is matched to a new name for this long (10 min)
 	KeepJobs     time.Duration // finished jobs are kept this long (7 days)
-	Margin       domain.Margin // free space a move to fast leaves (5 % or 50 GB, the smaller)
+	Margin       domain.Margin // free space a move to fast leaves (the binary's default: 5 % or 50 GB, the smaller)
 	FastPath     string        // shown in GET /drives
 	SlowPath     string
 	Version      string
@@ -41,9 +41,6 @@ func (c *Config) defaults() {
 	}
 	if c.KeepJobs <= 0 {
 		c.KeepJobs = 7 * 24 * time.Hour
-	}
-	if c.Margin == (domain.Margin{}) {
-		c.Margin = domain.Margin{Percent: 5, Bytes: 50 << 30}
 	}
 }
 

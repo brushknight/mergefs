@@ -93,10 +93,10 @@ type Margin struct {
 // For is the margin on a drive of total bytes.
 func (m Margin) For(total int64) int64 {
 	pct := int64(float64(total) * m.Percent / 100)
-	if m.Bytes > 0 && m.Bytes < pct {
+	if m.Percent <= 0 {
 		return m.Bytes
 	}
-	if pct == 0 {
+	if m.Bytes > 0 && m.Bytes < pct {
 		return m.Bytes
 	}
 	return pct
@@ -105,7 +105,9 @@ func (m Margin) For(total int64) int64 {
 // CheckRoom refuses a move of need bytes to fast that would leave less than the margin free.
 func CheckRoom(need, free, total int64, m Margin) error {
 	if free-need < m.For(total) {
-		return fmt.Errorf("%w: needs %d bytes, %d free, keeps %d free", ErrNoRoom, need, free, m.For(total))
+		return fmt.Errorf("%w: needs %s, %s free, keeps %s free", ErrNoRoom, gb(need), gb(free), gb(m.For(total)))
 	}
 	return nil
 }
+
+func gb(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/1e9) }

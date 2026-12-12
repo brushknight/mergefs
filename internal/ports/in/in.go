@@ -41,19 +41,29 @@ type JobBrief struct {
 
 // Entry is one child in a folder listing.
 type Entry struct {
-	Name            string         `json:"name"`
-	Path            string         `json:"path"`
-	Kind            string         `json:"kind"` // file, folder, symlink, other
-	Size            int64          `json:"size"`
-	OnFast          bool           `json:"on_fast"`
-	OnSlow          bool           `json:"on_slow"`
-	State           domain.State   `json:"state,omitempty"`
-	Pinned          bool           `json:"pinned,omitempty"`
-	FastOnly        bool           `json:"fast_only,omitempty"`
-	ChangedRecently bool           `json:"changed_recently,omitempty"`
-	Counts          *domain.Counts `json:"counts,omitempty"` // folders
-	Jobs            int            `json:"jobs,omitempty"`   // folders: open jobs inside
-	Job             *JobBrief      `json:"job,omitempty"`    // files: the open job
+	Name            string       `json:"name"`
+	Path            string       `json:"path"`
+	Kind            string       `json:"kind"` // file, folder, symlink, other
+	Size            int64        `json:"size"`
+	OnFast          bool         `json:"on_fast"`
+	OnSlow          bool         `json:"on_slow"`
+	State           domain.State `json:"state,omitempty"`
+	Pinned          bool         `json:"pinned,omitempty"`
+	FastOnly        bool         `json:"fast_only,omitempty"`
+	ChangedRecently bool         `json:"changed_recently,omitempty"`
+	Counts          *Counts      `json:"counts,omitempty"` // folders
+	Jobs            int          `json:"jobs,omitempty"`   // folders: open jobs inside
+	Job             *JobBrief    `json:"job,omitempty"`    // files: the open job
+}
+
+// Counts sums up a folder's files for its pills ("fast 3/12").
+type Counts struct {
+	Files     int64 `json:"files"`
+	OnFast    int64 `json:"on_fast"`
+	OnSlow    int64 `json:"on_slow"` // with a current, verified slow copy
+	Bytes     int64 `json:"bytes"`
+	FastBytes int64 `json:"fast_bytes"`
+	Pinned    int64 `json:"pinned"`
 }
 
 // Tree is one folder's children.
