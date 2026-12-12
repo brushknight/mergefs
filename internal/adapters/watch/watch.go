@@ -24,18 +24,32 @@ func Run(ctx context.Context, root string, ch in.Changes, log *slog.Logger) erro
 	}
 	defer w.Close()
 	warned := false
+	dirs := map[string]bool{} // the folders watched, by path
 	add := func(dir string) {
 		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || !d.IsDir() {
 				return nil
 			}
-			if err := w.Add(p); err != nil && !warned {
-				warned = true
-				log.Warn("cannot watch every folder on fast (raise fs.inotify.max_user_watches on the host); the full scan still finds changes", "err", err)
+			if err := w.Add(p); err != nil {
+				if !warned {
+					warned = true
+					log.Warn("cannot watch every folder on fast (raise fs.inotify.max_user_watches on the host); the full scan still finds changes", "err", err)
+				}
 				return filepath.SkipAll
 			}
+			dirs[p] = true
 			return nil
 		})
+	}
+	// drop forgets the watches of a folder that was renamed or removed, and of the folders in it. inotify keeps a
+	// watch on the folder itself, not its name: kept, it would report changes under the old name.
+	drop := func(dir string) {
+		for p := range dirs {
+			if p == dir || strings.HasPrefix(p, dir+string(filepath.Separator)) {
+				_ = w.Remove(p)
+				delete(dirs, p)
+			}
+		}
 	}
 	add(root)
 	for {
@@ -65,6 +79,11 @@ func Run(ctx context.Context, root string, ch in.Changes, log *slog.Logger) erro
 			rel = filepath.ToSlash(rel)
 			if rel == "." {
 				rel = ""
+			}
+			if ev.Has(fsnotify.Rename) || ev.Has(fsnotify.Remove) {
+				if dirs[ev.Name] && ev.Name != root {
+					drop(ev.Name)
+				}
 			}
 			if ev.Has(fsnotify.Create) {
 				add(ev.Name) // a new folder (or one moved in): watch it and everything in it
