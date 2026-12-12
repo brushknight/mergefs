@@ -8,6 +8,7 @@ PLATFORMS ?= linux/amd64,linux/arm64
 .PHONY: test test-linux test-mount web build image image-multiarch e2e clean
 
 test:
+	@test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; echo 'gofmt needed'; exit 1; }
 	go vet ./...
 	go test ./...
 
