@@ -1,0 +1,20 @@
+# Working notes for the build, never public
+/BRIEF.md
+/docs/plan.html
+/docs/grigorii-words-*.md
+/docs/reference/
+/docs/questions.md
+/docs/answers.md
+/docs/progress.md
+
+# Build output
+/bin/
+/web/node_modules/
+/web/dist/
+/web/test-results/
+/web/playwright-report/
+/internal/adapters/http/dist/*
+!/internal/adapters/http/dist/.gitkeep
+/deploy/.env
+*.test
+.DS_Store
