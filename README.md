@@ -22,17 +22,29 @@ editing.
 
 ```mermaid
 flowchart LR
-  apps["Final Cut Pro · DaVinci Resolve · Premiere Pro · Finder"] --> media["/media: one merged folder"]
-  media --> fast["fast: working copy (SSD / NVMe)"]
-  media --> safe["safe storage: RAID / archive"]
-  cp["mergefs: control plane (web app, REST, MCP)"] -. "copy to safe, check, release fast, bring back" .-> fast
-  cp -.-> safe
+  apps["Final Cut Pro<br/>DaVinci Resolve<br/>Premiere Pro<br/>Finder"] -- "read and write<br/>(SMB)" --> media["/media<br/>merged folder<br/><i>a view: holds no files</i>"]
+  subgraph drives["where the files live"]
+    direction TB
+    fast["fast<br/>working copy<br/>SSD / NVMe"]
+    safe["safe storage<br/>every file, checked<br/>RAID / archive"]
+  end
+  media -- "the fast copy, if there is one" --> fast
+  media -- "otherwise the safe copy" --> safe
+  fast <-. "copy to safe, check,<br/>release, bring back" .-> cp["mergefs<br/>control plane<br/>web app, REST, MCP"]
+  safe <-.-> cp
 ```
 
-- **The merged folder** is a [mergerfs](https://github.com/trapexit/mergerfs) mount in its own container: fast
-  (read-write) over safe storage (read-only). Apps read and write there, usually over SMB.
-- **The control plane** is one Go binary in a second container: the web app, a REST API, MCP, and a SQLite index.
-  It copies between the two drives directly, never through the merged folder.
+Left to right:
+
+1. **Your apps** open files in `/media`, as on any share. They never see the drives behind it.
+2. **The merged folder is ephemeral.** It is a view, not storage: it holds no data of its own. Each file shows its
+   fast copy when there is one, otherwise its safe copy, at the same path either way. Stop the mount and every file
+   is still on the drives; start it again and the same tree is back. It is a
+   [mergerfs](https://github.com/trapexit/mergerfs) mount in its own container: fast (read-write) over safe storage
+   (read-only).
+3. **The drives** hold the real files. Fast is the working copy, like a cache. Safe storage keeps every file, checked.
+4. **The control plane** is one Go binary in a second container: the web app, a REST API, MCP, and a SQLite index.
+   It copies between the two drives directly, never through the merged folder, so it never slows down editing.
 
 ## Rules
 
