@@ -65,9 +65,11 @@ Dockerfile                     node build, go build, distroless
 ## Renames through the merged folder
 
 mergerfs renames only the fast copy, so the old name would show again from slow. The scan keeps fast copies that
-vanished for 10 minutes; a new fast-only file with the same size and mtime (to the nanosecond), and the same name
-when several match (a folder rename), is taken as the renamed file: its slow copy is renamed too and a verify job
-compares the two copies by hash. A wrong match costs a new copy, never data.
+vanished for 10 minutes. A new fast-only file with the same size and mtime (to the nanosecond), and the same name
+when several match (a folder rename), is a candidate; it is taken as the renamed file only if its fast copy hashes to
+the vanished file's recorded hash. Then the slow copy is renamed too, and a verify job (which remembers the old path,
+also across a restart) reads both copies again. If they differ, the slow copy goes back to its old path (or next to
+it as "name (kept n)" if that is taken): it is never marked stale, so never overwritten.
 
 ## Tests
 

@@ -1,10 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -228,6 +231,12 @@ func (s *Service) doVerify(ctx context.Context, j domain.Job, prog *progress) (*
 		if fastErr != nil {
 			return nil, fastErr
 		}
+		if j.From != "" && !bytes.Equal(fastHash, slowHash) {
+			// The slow copy was renamed here to follow a rename, but it is not this file: it goes back, never stale.
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.undoRename(ctx, j, f, slowStat, fastStat)
+		}
 		f.SlowStale = string(fastHash) != string(slowHash)
 		f.Size, f.MtimeNs = fastStat.Size, fastStat.MtimeNs
 	} else {
@@ -239,6 +248,57 @@ func (s *Service) doVerify(ctx context.Context, j domain.Job, prog *progress) (*
 	}
 	s.mu.Unlock()
 	return &f, nil
+}
+
+// undoRename moves a slow copy back to where it was before a rename was followed, after the verify found it is not
+// the file now at its new path. If the old path is taken meanwhile, it goes next to it under a free "(kept n)" name,
+// so it stays visible in the merged folder. The caller holds s.mu. It returns the new path's record: fast only.
+func (s *Service) undoRename(ctx context.Context, j domain.Job, f domain.File, slowStat, fastStat domain.Stat) (*domain.File, error) {
+	target := ""
+	for i := 0; i < 100 && target == ""; i++ {
+		cand := keptName(j.From, i)
+		_, onF, err := s.exists(domain.Fast, cand)
+		if err != nil {
+			return nil, err
+		}
+		_, onS, err := s.exists(domain.Slow, cand)
+		if err != nil {
+			return nil, err
+		}
+		if !onF && !onS {
+			target = cand
+		}
+	}
+	if target == "" {
+		return nil, fmt.Errorf("the slow copy at %s belongs at %s, which is taken: left where it is", f.Path, j.From)
+	}
+	if err := s.br.Rename(domain.Slow, f.Path, target); err != nil {
+		return nil, fmt.Errorf("moving the slow copy back to %s: %w", target, err)
+	}
+	now := s.clock.Now().Unix()
+	back := domain.File{Path: target, Size: slowStat.Size, MtimeNs: slowStat.MtimeNs, Blake3: f.Blake3, OnSlow: true,
+		SlowVerifiedAt: now, UpdatedAt: now}
+	if err := s.store.PutFile(ctx, back); err != nil {
+		return nil, err
+	}
+	s.log.Warn("a followed rename did not match by hash: slow copy moved back", "path", f.Path, "back_to", target)
+	s.ev.Publish(domain.Event{Type: "file", Path: target})
+	f.OnSlow, f.Blake3, f.SlowStale, f.SlowVerifiedAt = false, nil, false, 0
+	f.Size, f.MtimeNs = fastStat.Size, fastStat.MtimeNs
+	return &f, nil
+}
+
+// keptName is p for n = 0, else p with " (kept n)" before its extension.
+func keptName(p string, n int) string {
+	if n == 0 {
+		return p
+	}
+	dir, base := domain.Parent(p), domain.Base(p)
+	ext := path.Ext(base)
+	if ext == base {
+		ext = ""
+	}
+	return domain.Join(dir, fmt.Sprintf("%s (kept %d)%s", strings.TrimSuffix(base, ext), n, ext))
 }
 
 func (s *Service) doToFast(ctx context.Context, j domain.Job, prog *progress) (*domain.File, error) {

@@ -609,3 +609,77 @@ func TestTreeAndCounts(t *testing.T) {
 		t.Fatalf("%+v %v", fi, err)
 	}
 }
+
+// The independent check's repro: a ready file deleted through the merged folder, then an unrelated new file with
+// the same size and mtime. Same size and mtime is not the same file: the deleted file's slow copy must survive.
+func TestSameSizeAndMtimeIsNotARename(t *testing.T) {
+	e := newEnv(t)
+	e.protected("a.mov", "AAAA")
+	os.Remove(filepath.Join(e.fast, "a.mov")) // delete through the merged folder: only the fast copy goes
+	e.write(domain.Fast, "b.mov", "BBBB", time.Hour)
+	fi, _ := os.Stat(filepath.Join(e.slow, "a.mov"))
+	os.Chtimes(filepath.Join(e.fast, "b.mov"), fi.ModTime(), fi.ModTime()) // the same mtime, to the nanosecond
+
+	e.scan()
+	e.svc.Drain(e.ctx)
+	e.scan()
+	e.svc.Drain(e.ctx)
+	if got, ok := e.read(domain.Slow, "a.mov"); !ok || got != "AAAA" {
+		t.Fatalf("the slow copy of a.mov: %q %v", got, ok)
+	}
+	if got, _ := e.read(domain.Slow, "b.mov"); got != "BBBB" {
+		t.Fatalf("slow b.mov %q", got)
+	}
+	if f := e.rec("a.mov"); f.State() != domain.StateStored || !eqHash(f.Blake3, "AAAA") {
+		t.Fatalf("a.mov %+v", f)
+	}
+	if f := e.rec("b.mov"); f.State() != domain.StateReady || !eqHash(f.Blake3, "BBBB") {
+		t.Fatalf("b.mov %+v", f)
+	}
+}
+
+// A followed rename whose verify then finds different bytes (the new file changed between the match and the
+// verify): the slow copy goes back to its old name, never marked stale, never overwritten.
+func TestFollowedRenameThatFailsVerifyMovesBack(t *testing.T) {
+	e := newEnv(t)
+	e.protected("old.mov", "original")
+	if err := os.Rename(filepath.Join(e.fast, "old.mov"), filepath.Join(e.fast, "new.mov")); err != nil {
+		t.Fatal(err)
+	}
+	e.scan()
+	if !e.has(domain.Slow, "new.mov") {
+		t.Fatal("the rename was not followed")
+	}
+	e.corrupt(domain.Fast, "new.mov") // same size and mtime, other bytes
+	e.svc.Drain(e.ctx)
+	if got, _ := e.read(domain.Slow, "old.mov"); got != "original" {
+		t.Fatalf("slow old.mov %q", got)
+	}
+	if f := e.rec("old.mov"); f.State() != domain.StateStored || !eqHash(f.Blake3, "original") {
+		t.Fatalf("old.mov %+v", f)
+	}
+	if f := e.rec("new.mov"); f.OnSlow || f.SlowStale {
+		t.Fatalf("new.mov %+v", f)
+	}
+	e.scan()
+	e.svc.Drain(e.ctx)
+	if got, _ := e.read(domain.Slow, "old.mov"); got != "original" {
+		t.Fatalf("slow old.mov after the protect %q", got)
+	}
+	if f := e.rec("new.mov"); f.State() != domain.StateReady {
+		t.Fatalf("new.mov not protected: %s", f.State())
+	}
+}
+
+func TestKeptNameWhenTheOldPathIsTaken(t *testing.T) {
+	e := newEnv(t)
+	e.protected("d/old.mov", "original")
+	os.Rename(filepath.Join(e.fast, "d/old.mov"), filepath.Join(e.fast, "d/new.mov"))
+	e.scan()
+	e.corrupt(domain.Fast, "d/new.mov")
+	e.write(domain.Fast, "d/old.mov", "someone else", time.Hour) // the old name is taken meanwhile
+	e.svc.Drain(e.ctx)
+	if got, _ := e.read(domain.Slow, "d/old (kept 1).mov"); got != "original" {
+		t.Fatalf("kept copy %q", got)
+	}
+}

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -302,10 +303,48 @@ func sameRecord(a, b domain.File) bool {
 
 // matchRenames handles renames done through the merged folder. mergerfs renames only the fast copy, so the old
 // name shows again from slow. A new fast-only file with the size and mtime (to the nanosecond) of a fast copy that
-// vanished within RenameWindow is taken as that file renamed: its slow copy is renamed to match and a verify job
-// compares the two copies by hash. A wrong match costs a protect, never data.
+// vanished within RenameWindow, and the same name when several match (a folder rename), is a candidate. It is
+// taken as that file renamed only if its fast copy hashes to the recorded hash of the vanished file's slow copy:
+// then the slow copy is renamed to match, and a verify job reads both again. A candidate that hashes differently
+// is a different file: the slow copy stays where it is, untouched.
 func (s *Service) matchRenames(ctx context.Context, newcomers []string, open map[string]bool) map[string]bool {
 	renamed := map[string]bool{}
+	cands := s.renameCandidates(ctx, newcomers, open)
+	for _, c := range cands {
+		if ctx.Err() != nil {
+			break
+		}
+		// hashed without the lock: fast is the NVMe, but a big file still takes a moment
+		h, st, err := s.br.Hash(ctx, domain.Fast, c.to, s.hash.New, nil)
+		if err != nil || st.Size != c.size || st.MtimeNs != c.mtime {
+			continue
+		}
+		if !bytes.Equal(h, c.want) {
+			s.log.Info("same size and mtime as a vanished file, but different bytes: not a rename", "path", c.to, "vanished", c.from)
+			continue
+		}
+		s.mu.Lock()
+		ok := s.followRename(ctx, c)
+		s.mu.Unlock()
+		if ok {
+			renamed[c.to] = true
+		}
+	}
+	if len(renamed) > 0 {
+		s.poke()
+	}
+	return renamed
+}
+
+type renameCand struct {
+	from, to    string
+	size, mtime int64
+	want        []byte // the vanished file's slow copy's hash
+}
+
+// renameCandidates pairs new fast-only files with vanished fast copies by size, mtime and name. Each vanished copy
+// is offered to one new file at most.
+func (s *Service) renameCandidates(ctx context.Context, newcomers []string, open map[string]bool) []renameCand {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.clock.Now()
@@ -315,7 +354,7 @@ func (s *Service) matchRenames(ctx context.Context, newcomers []string, open map
 		}
 	}
 	if len(newcomers) == 0 || len(s.lost) == 0 {
-		return renamed
+		return nil
 	}
 	type key struct{ size, mtime int64 }
 	byStat := map[key][]string{}
@@ -325,12 +364,14 @@ func (s *Service) matchRenames(ctx context.Context, newcomers []string, open map
 			byStat[k] = append(byStat[k], p)
 		}
 	}
+	var out []renameCand
 	for _, np := range newcomers {
 		nf, ok, err := s.store.File(ctx, np)
 		if err != nil || !ok || !nf.OnFast || nf.OnSlow {
 			continue
 		}
-		cands := byStat[key{nf.Size, nf.MtimeNs}]
+		k := key{nf.Size, nf.MtimeNs}
+		cands := byStat[k]
 		if len(cands) > 1 { // a folder renamed: the names inside stay
 			var same []string
 			for _, c := range cands {
@@ -344,43 +385,53 @@ func (s *Service) matchRenames(ctx context.Context, newcomers []string, open map
 			continue // none, or not sure which
 		}
 		old := cands[0]
-		l := s.lost[old]
-		if _, err := s.br.Stat(domain.Fast, old); err == nil {
-			continue // the old name has a fast copy again
-		}
-		if err := s.br.Rename(domain.Slow, old, np); err != nil {
-			s.log.Warn("rename of the slow copy after a rename through the merged folder", "from", old, "to", np, "err", err)
-			continue
-		}
-		f := l.rec
-		f.Path, f.OnFast, f.OnSlow, f.Pinned, f.UpdatedAt = np, true, true, nf.Pinned, now.Unix()
-		f.Size, f.MtimeNs = nf.Size, nf.MtimeNs
-		if err := s.store.DeleteFile(ctx, old); err != nil {
-			s.log.Error("index after rename", "path", old, "err", err)
-		}
-		if err := s.store.PutFile(ctx, f); err != nil {
-			s.log.Error("index after rename", "path", np, "err", err)
-		}
-		if _, err := s.addJob(ctx, domain.Job{Kind: domain.JobVerify, Path: np}); err != nil {
-			s.log.Error("queue verify after rename", "path", np, "err", err)
-		}
-		delete(s.lost, old)
-		k := key{nf.Size, nf.MtimeNs}
 		for i, c := range byStat[k] {
 			if c == old {
 				byStat[k] = append(byStat[k][:i:i], byStat[k][i+1:]...)
 				break
 			}
 		}
-		renamed[np] = true
-		s.log.Info("renamed through the merged folder: slow copy renamed too", "from", old, "to", np)
-		s.ev.Publish(domain.Event{Type: "file", Path: old})
-		s.ev.Publish(domain.Event{Type: "file", Path: np})
+		out = append(out, renameCand{from: old, to: np, size: nf.Size, mtime: nf.MtimeNs, want: s.lost[old].rec.Blake3})
 	}
-	if len(renamed) > 0 {
-		s.poke()
+	return out
+}
+
+// followRename renames the slow copy after a rename through the merged folder, once the hashes matched. The caller
+// holds s.mu; everything is checked again, since the lock was let go for the hash.
+func (s *Service) followRename(ctx context.Context, c renameCand) bool {
+	l, ok := s.lost[c.from]
+	if !ok || !bytes.Equal(l.rec.Blake3, c.want) {
+		return false
 	}
-	return renamed
+	nf, ok, err := s.store.File(ctx, c.to)
+	if err != nil || !ok || !nf.OnFast || nf.OnSlow || nf.Size != c.size || nf.MtimeNs != c.mtime {
+		return false
+	}
+	if _, err := s.br.Stat(domain.Fast, c.from); err == nil {
+		return false // the old name has a fast copy again
+	}
+	if err := s.br.Rename(domain.Slow, c.from, c.to); err != nil {
+		s.log.Warn("rename of the slow copy after a rename through the merged folder", "from", c.from, "to", c.to, "err", err)
+		return false
+	}
+	now := s.clock.Now()
+	f := l.rec
+	f.Path, f.OnFast, f.OnSlow, f.Pinned, f.UpdatedAt = c.to, true, true, nf.Pinned, now.Unix()
+	f.Size, f.MtimeNs = nf.Size, nf.MtimeNs
+	if err := s.store.DeleteFile(ctx, c.from); err != nil {
+		s.log.Error("index after rename", "path", c.from, "err", err)
+	}
+	if err := s.store.PutFile(ctx, f); err != nil {
+		s.log.Error("index after rename", "path", c.to, "err", err)
+	}
+	if _, err := s.addJob(ctx, domain.Job{Kind: domain.JobVerify, Path: c.to, From: c.from}); err != nil {
+		s.log.Error("queue verify after rename", "path", c.to, "err", err)
+	}
+	delete(s.lost, c.from)
+	s.log.Info("renamed through the merged folder: slow copy renamed too", "from", c.from, "to", c.to)
+	s.ev.Publish(domain.Event{Type: "file", Path: c.from})
+	s.ev.Publish(domain.Event{Type: "file", Path: c.to})
+	return true
 }
 
 // queueWork queues a protect for a settled file without a current slow copy, or a verify for a slow copy the index

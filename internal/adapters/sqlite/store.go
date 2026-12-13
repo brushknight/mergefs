@@ -224,11 +224,11 @@ func (s *Store) DeleteUnder(ctx context.Context, path string) error {
 	return err
 }
 
-const jobCols = `id, kind, path, state, force, bytes_done, bytes_total, error, created_at, started_at, finished_at`
+const jobCols = `id, kind, path, from_path, state, force, bytes_done, bytes_total, error, created_at, started_at, finished_at`
 
 func scanJob(r scanner) (domain.Job, error) {
 	var j domain.Job
-	err := r.Scan(&j.ID, &j.Kind, &j.Path, &j.State, &j.Force, &j.BytesDone, &j.BytesTotal, &j.Error, &j.CreatedAt, &j.StartedAt, &j.FinishedAt)
+	err := r.Scan(&j.ID, &j.Kind, &j.Path, &j.From, &j.State, &j.Force, &j.BytesDone, &j.BytesTotal, &j.Error, &j.CreatedAt, &j.StartedAt, &j.FinishedAt)
 	return j, err
 }
 
@@ -251,9 +251,9 @@ func (s *Store) jobs(ctx context.Context, q string, args ...any) ([]domain.Job, 
 
 // AddJob inserts a job and returns its id.
 func (s *Store) AddJob(ctx context.Context, j domain.Job) (int64, error) {
-	r, err := s.db.ExecContext(ctx, `INSERT INTO jobs (kind, path, state, priority, force, bytes_done, bytes_total, error, created_at, started_at, finished_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		j.Kind, j.Path, j.State, j.Kind.Priority(), j.Force, j.BytesDone, j.BytesTotal, j.Error, j.CreatedAt, j.StartedAt, j.FinishedAt)
+	r, err := s.db.ExecContext(ctx, `INSERT INTO jobs (kind, path, from_path, state, priority, force, bytes_done, bytes_total, error, created_at, started_at, finished_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		j.Kind, j.Path, j.From, j.State, j.Kind.Priority(), j.Force, j.BytesDone, j.BytesTotal, j.Error, j.CreatedAt, j.StartedAt, j.FinishedAt)
 	if err != nil {
 		return 0, err
 	}

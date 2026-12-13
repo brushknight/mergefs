@@ -79,9 +79,9 @@ after.
 - **Fast-only folders**: nothing under them is ever copied to slow or moved there. Mark one with
   `POST /api/v1/folders/fast-only {"path": "renders", "fast_only": true}`; the mark is a `.mergefs-fast-only` file in
   the folder on fast.
-- **Renaming** a file or folder that has a slow copy renames its fast copy; the service sees the rename and renames
-  the slow copy to match, then checks both by hash. Renaming something that is stored only (slow only) is refused in
-  the merged folder: use `POST /api/v1/files/rename {"from": …, "to": …}`.
+- **Renaming** a file or folder that has a slow copy renames its fast copy; the service sees the rename, checks by
+  hash that the new name holds the same bytes, and renames the slow copy to match. Renaming something that is stored
+  only (slow only) is refused in the merged folder: use `POST /api/v1/files/rename {"from": …, "to": …}`.
 - **Pinned files** stay on fast; "To slow" skips them. `POST /api/v1/files/pin {"path": …, "pinned": true}` (a folder
   pins every file in it; pinning a stored file brings it to fast). Pins are kept in a `.mergefs-pinned` file per
   folder on fast.

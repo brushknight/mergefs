@@ -43,7 +43,8 @@ type Job struct {
 	Kind       JobKind
 	Path       string
 	State      JobState
-	Force      bool // to_slow: also when the file changed recently
+	Force      bool   // to_slow: also when the file changed recently
+	From       string // verify after a rename through the merged folder: where the slow copy was; a mismatch moves it back
 	BytesDone  int64
 	BytesTotal int64
 	Error      string // why it failed, or a note on a job that finished without doing anything
