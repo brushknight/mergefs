@@ -22,29 +22,38 @@ editing.
 
 ```mermaid
 flowchart LR
-  apps["Final Cut Pro<br/>DaVinci Resolve<br/>Premiere Pro<br/>Finder"] -- "read and write<br/>(SMB)" --> media["/media<br/>merged folder<br/><i>a view: holds no files</i>"]
-  subgraph drives["where the files live"]
+  subgraph apps["your apps"]
     direction TB
-    fast["fast<br/>working copy<br/>SSD / NVMe"]
-    safe["safe storage<br/>every file, checked<br/>RAID / archive"]
+    fcp["Final Cut Pro"]
+    dvr["DaVinci Resolve"]
+    ppro["Premiere Pro"]
+    finder["Finder"]
   end
-  media -- "the fast copy, if there is one" --> fast
-  media -- "otherwise the safe copy" --> safe
-  fast <-. "copy to safe, check,<br/>release, bring back" .-> cp["mergefs<br/>control plane<br/>web app, REST, MCP"]
-  safe <-.-> cp
+  fcp --> media
+  dvr --> media
+  ppro --> media
+  finder --> media
+  media["/media<br/>merged folder<br/><i>a view: holds no files</i>"] --> engine["mergerfs engine<br/>(container)"]
+  engine --> fast["fast<br/>working copy<br/>SSD / NVMe"]
+  engine --> safe["safe storage<br/>every file, checked<br/>RAID / archive"]
+  cp["mergefs<br/>control plane<br/>web app, REST, MCP"] -. "managing" .-> fast
+  cp -.-> safe
+  cp -.-> engine
 ```
 
 Left to right:
 
 1. **Your apps** open files in `/media`, as on any share. They never see the drives behind it.
-2. **The merged folder is ephemeral.** It is a view, not storage: it holds no data of its own. Each file shows its
-   fast copy when there is one, otherwise its safe copy, at the same path either way. Stop the mount and every file
-   is still on the drives; start it again and the same tree is back. It is a
-   [mergerfs](https://github.com/trapexit/mergerfs) mount in its own container: fast (read-write) over safe storage
-   (read-only).
-3. **The drives** hold the real files. Fast is the working copy, like a cache. Safe storage keeps every file, checked.
-4. **The control plane** is one Go binary in a second container: the web app, a REST API, MCP, and a SQLite index.
-   It copies between the two drives directly, never through the merged folder, so it never slows down editing.
+2. **The merged folder is ephemeral.** It is a view, not storage: it holds no data of its own. Stop the mount and
+   every file is still on the drives; start it again and the same tree is back.
+3. **The mergerfs engine** draws that view. It is a [mergerfs](https://github.com/trapexit/mergerfs) mount in its
+   own container, fed two folders: fast (read-write) over safe storage (read-only). Each file shows its fast copy
+   when there is one, otherwise its safe copy, at the same path either way.
+4. **The drives** hold the real files. Fast is the working copy, like a cache. Safe storage keeps every file, checked.
+5. **The control plane** (dashed lines) manages the two folders: it copies to safe storage, checks, releases fast
+   copies and brings files back. It also watches that the engine's mount is up. It is one Go binary in a second
+   container (the web app, a REST API, MCP and a SQLite index), and it copies between the drives directly, never
+   through the merged folder, so it never slows down editing.
 
 ## Rules
 
