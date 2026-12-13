@@ -36,9 +36,10 @@ flowchart LR
   media["/media<br/>merged folder<br/><i>a view: holds no files</i>"] --> engine["mergerfs engine<br/>(container)"]
   engine --> fast["fast<br/>working copy<br/>SSD / NVMe"]
   engine --> safe["safe storage<br/>every file, checked<br/>RAID / archive"]
-  cp["mergefs<br/>control plane<br/>web app, REST, MCP"] -. "managing" .-> fast
-  cp -.-> safe
-  cp -.-> engine
+  cp["mergefs<br/>control plane<br/>web app, REST, MCP"] -.-> engine
+  cp -. "managing" .-> safe
+  cp -.-> fast
+  linkStyle 7,8,9 stroke-dasharray: 6 4
 ```
 
 Left to right:
