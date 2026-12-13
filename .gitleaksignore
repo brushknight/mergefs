@@ -1,2 +1,2 @@
 # A fixed test token, used only inside the throwaway Docker host of the whole-stack test: not a secret.
-053fe615edd7aa1b6684392cf88518f54886536d:deploy/test/inside.sh:curl-auth-header:33
+0a27f3816dfc14c6e9f9d1624481f62607e0b362:deploy/test/inside.sh:curl-auth-header:33
