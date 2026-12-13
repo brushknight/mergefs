@@ -7,7 +7,7 @@ MOUNT_IMAGE ?= mergefs-mount:latest
 PLATFORMS ?= linux/amd64,linux/arm64
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: test test-linux test-mount test-stack web build image image-multiarch e2e clean
+.PHONY: test test-linux test-mount test-stack web build image image-multiarch e2e hero clean
 
 test:
 	@test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; echo 'gofmt needed'; exit 1; }
@@ -43,6 +43,17 @@ image-multiarch:
 
 e2e:
 	web/e2e/run.sh
+
+# The README's animated hero: renders assets/src/hero.html at 15 fps for 18 s (Playwright from web/), then
+# assets/hero.webp (loops) and assets/hero.png (the still at 10.4 s, for reduced motion).
+HERO_TMP ?= $(CURDIR)/bin/hero-frames
+hero:
+	test -d web/node_modules || (cd web && npm ci && npx playwright install chromium)
+	rm -rf $(HERO_TMP)
+	node assets/src/render.cjs $(HERO_TMP)
+	img2webp -loop 0 -mixed -d 67 -q 80 -o assets/hero.webp $(HERO_TMP)/f*.png
+	cp $(HERO_TMP)/still.png assets/hero.png
+	@ls -l assets/hero.webp assets/hero.png
 
 clean:
 	rm -rf bin web/dist

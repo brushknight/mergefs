@@ -9,6 +9,8 @@
 /docs/VERIFY.md
 /docs/verify-*.md
 /docs/fixes-*.md
+/docs/*-task.md
+/docs/hero-brief/
 
 # Build output
 /bin/
