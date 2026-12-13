@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/hero.png">
-    <img src="assets/hero.webp" width="640" alt="One merged folder over fast storage and safe storage. New clips land on fast, a checked copy goes to safe storage, the fast copy is released, the editing app still sees every clip from safe storage, and a clip copies back to fast when it is needed again. The folder path never changes.">
+    <img src="assets/hero.webp" width="100%" alt="One merged folder over fast storage and safe storage. New clips land on fast, a checked copy goes to safe storage, the fast copy is released, the editing app still sees every clip from safe storage, and a clip copies back to fast when it is needed again. The folder path never changes.">
   </picture>
 </p>
 
