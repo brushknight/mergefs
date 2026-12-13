@@ -1,0 +1,147 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/hero.png">
+    <img src="assets/hero.webp" width="640" alt="One merged folder over fast storage and safe storage. New clips land on fast, a checked copy goes to safe storage, the fast copy is released, the editing app still sees every clip from safe storage, and a clip copies back to fast when it is needed again. The folder path never changes.">
+  </picture>
+</p>
+
+# mergefs
+
+Fast storage and safe storage behind one folder. Files move between them, and their paths never change.
+
+## The problem
+
+You edit from a fast SSD and archive to a big RAID. When you move finished footage to the archive, its path
+changes. Your editing app shows "Media Offline", and you re-link every project by hand.
+
+With mergefs you don't. Your apps open one folder. A file stays at the same path whether its working copy is on
+fast or it lives only in safe storage. It still opens from safe storage, and one click copies it back to fast for
+editing.
+
+## How it works
+
+```mermaid
+flowchart LR
+  apps["Final Cut Pro · DaVinci Resolve · Premiere Pro · Finder"] --> media["/media: one merged folder"]
+  media --> fast["fast: working copy (SSD / NVMe)"]
+  media --> safe["safe storage: RAID / archive"]
+  cp["mergefs: control plane (web app, REST, MCP)"] -. "copy to safe, check, release fast, bring back" .-> fast
+  cp -.-> safe
+```
+
+- **The merged folder** is a [mergerfs](https://github.com/trapexit/mergerfs) mount in its own container: fast
+  (read-write) over safe storage (read-only). Apps read and write there, usually over SMB.
+- **The control plane** is one Go binary in a second container: the web app, a REST API, MCP, and a SQLite index.
+  It copies between the two drives directly, never through the merged folder.
+
+## Rules
+
+- **Every file gets a checked copy in safe storage.** Once a new or changed file stops changing, it is copied, the
+  copy is read back from disk, and its BLAKE3 hash is compared.
+- **"To slow" only releases the fast copy.** It reads both copies again and drops the fast one only if both match
+  and the file has not changed. It skips files changed in the last 10 minutes unless forced.
+- **Only an explicit API delete touches the safe copy.** Deleting a file in the merged folder removes its fast copy
+  only; the safe copy shows again in its place.
+- **The files on disk are the truth.** Pins and fast-only folders are small marker files on fast. Lose the index
+  and the next start rebuilds it.
+
+## Quick start
+
+You need Linux with Docker Compose v2 and `/dev/fuse`, a folder on the fast drive and one on the safe storage
+drive. Both amd64 and arm64 work.
+
+```sh
+git clone https://github.com/brushknight/mergefs && cd mergefs/deploy
+cp .env.example .env    # set FAST, SLOW, MEDIA_PARENT, MERGEFS_TOKEN
+docker compose up -d --build
+```
+
+Two containers start: `mergefs-mount` (the merged folder) and `mergefs` (the control plane on port 8080).
+
+| `.env` | What |
+|---|---|
+| `FAST` | The folder on the fast drive |
+| `SLOW` | The folder on safe storage (the API and settings call it "slow") |
+| `MEDIA_PARENT` | The folder that holds the merged folder; `MEDIA_NAME` (default `media`) names it |
+| `MERGEFS_TOKEN` | One token for the web app, API and MCP. Leave it empty and one is made: `docker logs mergefs` |
+
+Share the merged folder, never the branch folders. More settings, and what each file state means, are in
+[docs/setup.md](docs/setup.md).
+
+## Web app
+
+Two capacity bars and the file tree, with a **To fast** or **To slow** button on every file and folder.
+
+<p align="center"><img src="assets/ui.png" width="720" alt="The mergefs web app: capacity bars for fast and slow, and a file tree where each file shows whether it is on fast, on slow or both, with To fast and To slow buttons."></p>
+
+## REST API
+
+Every call takes `Authorization: Bearer <token>`, except `/healthz`.
+
+| Call | What |
+|---|---|
+| `GET /healthz` | Up, index answers, merged folder mounted (503 when not) |
+| `GET /api/v1/drives` | Both drives: total, used, free |
+| `GET /api/v1/tree?path=` | One folder's children, where each one is, the open job |
+| `GET /api/v1/files?path=` | One file: size, hash, where it is, last checked |
+| `POST /api/v1/moves` | `{"paths": [...], "to": "fast" \| "slow", "force": false}` |
+| `GET /api/v1/jobs`, `GET/DELETE /api/v1/jobs/{id}` | Jobs with progress; cancel one |
+| `GET /api/v1/events` | Server-sent events: jobs, files, drives |
+| `POST /api/v1/files/rename`, `DELETE /api/v1/files` | Rename on both drives; delete both copies (`confirm` repeats the path) |
+| `POST /api/v1/files/pin`, `POST /api/v1/folders/fast-only` | Keep a file on fast; never move a folder to safe storage |
+| `POST /api/v1/scan` | Scan both drives now |
+
+## MCP
+
+Streamable HTTP at `/mcp`, with the same token. Tools: `drives`, `list`, `file_info`, `move_to_fast`,
+`move_to_slow`, `jobs`, `cancel_job`. There is no delete over MCP.
+
+```sh
+claude mcp add --transport http mergefs http://<host>:8080/mcp --header "Authorization: Bearer <token>"
+```
+
+## Samba
+
+Give the merged folder its own share, with no oplocks or leases and no `fruit` or extended attributes. Otherwise a
+Mac keeps stale cached bytes, and Finder's metadata writes fail on files that live only in safe storage (error
+-8084).
+
+```ini
+[media]
+   path = /srv/mergefs/media
+   read only = no
+   oplocks = no
+   level2 oplocks = no
+   smb2 leases = no
+   ea support = no
+   store dos attributes = no
+   vfs objects =
+```
+
+**FUSE passthrough:** mergerfs 2.40+ on Linux 6.9+ can hand reads to the kernel for near-native speed. The mount
+image uses Debian bookworm's mergerfs 2.33, which does not have it. Passthrough is not tested with mergefs yet.
+
+## FAQ
+
+**Is this mergerfs?** No. mergefs uses [mergerfs](https://github.com/trapexit/mergerfs) for the merged folder; that is
+a different project. mergefs adds the control plane: checked copies, moves, the web app, the API and MCP.
+
+**What if the SSD dies?** Every file that has settled has a checked copy in safe storage, and the merged folder
+shows it in place. Files still changing, or in a fast-only folder, exist only on fast.
+
+**I deleted a file and saved a new one with the same name, and it failed.** The delete brought the read-only safe
+copy back at that path. Saving in place and "safe save" work. Put folders where apps delete and re-create files
+(render outputs) in a fast-only folder. See [docs/setup.md](docs/setup.md#rules-of-the-merged-folder).
+
+**Can I rename in Finder?** Yes for files with a fast copy: mergefs notices and renames the safe copy too, after
+checking by hash that it is the same file. Files that live only in safe storage are renamed through the API.
+
+**How does it fit together?** See [docs/architecture.md](docs/architecture.md).
+
+## Status
+
+Early development. Tested in containers and on Docker Desktop, not yet on real disks or a NAS. Expect changes.
+
+## License
+
+[MIT](LICENSE)
