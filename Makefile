@@ -15,7 +15,7 @@ test:
 	go test ./...
 
 test-linux:
-	docker run --rm -v $(CURDIR):/src -w /src -v mergefs-gomod:/go/pkg/mod $(GO_IMAGE) sh -c 'go vet ./... && go test ./...'
+	docker run --rm -v $(CURDIR):/src -w /src -v mergefs-gomod:/go/pkg/mod $(GO_IMAGE) sh -c 'go vet ./... && go test -race -count=1 ./...'
 
 test-mount:
 	deploy/mount/test/run.sh

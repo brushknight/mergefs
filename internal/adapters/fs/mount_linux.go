@@ -9,7 +9,7 @@ import (
 )
 
 // Mount checks that a folder is a mount point, from /proc/self/mountinfo. The service binds the folder that holds
-// the merged folder read-only with rslave propagation, so it sees the mount tiers-mount makes, and remakes.
+// the merged folder read-only with rslave propagation, so it sees the mount mergefs-mount makes, and remakes.
 type Mount struct {
 	Path      string // "" = not checked
 	MountInfo string // /proc/self/mountinfo

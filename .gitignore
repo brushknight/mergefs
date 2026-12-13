@@ -6,6 +6,9 @@
 /docs/questions.md
 /docs/answers.md
 /docs/progress.md
+/docs/VERIFY.md
+/docs/verify-*.md
+/docs/fixes-*.md
 
 # Build output
 /bin/
