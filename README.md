@@ -104,19 +104,22 @@ Every call takes `Authorization: Bearer <token>`, except `/healthz`.
 |---|---|
 | `GET /healthz` | Up, index answers, merged folder mounted (503 when not) |
 | `GET /api/v1/drives` | Both drives: total, used, free |
-| `GET /api/v1/tree?path=` | One folder's children, where each one is, the open job |
+| `GET /api/v1/tree?path=&offset=&limit=` | One page of a folder's children, where each one is, the open job |
+| `GET /api/v1/search?q=`, `GET /api/v1/totals` | Find files and folders by name; count everything |
 | `GET /api/v1/files?path=` | One file: size, hash, where it is, last checked |
 | `POST /api/v1/moves` | `{"paths": [...], "to": "fast" \| "slow", "force": false}` |
+| `GET /api/v1/activity`, `DELETE /api/v1/activity/{id}` | Each move as one line, with speed and time left; cancel a move |
 | `GET /api/v1/jobs`, `GET/DELETE /api/v1/jobs/{id}` | Jobs with progress; cancel one |
 | `GET /api/v1/events` | Server-sent events: jobs, files, drives |
-| `POST /api/v1/files/rename`, `DELETE /api/v1/files` | Rename on both drives; delete both copies (`confirm` repeats the path) |
+| `POST /api/v1/files/rename`, `DELETE /api/v1/files` | Rename on both drives; delete a file or folder from both (`confirm` repeats the path) |
 | `POST /api/v1/files/pin`, `POST /api/v1/folders/fast-only` | Keep a file on fast; never move a folder to safe storage |
 | `POST /api/v1/scan` | Scan both drives now |
+| `GET/PUT /api/v1/settings` | The merged folder's addresses, both folders; rotate the token |
 
 ## MCP
 
-Streamable HTTP at `/mcp`, with the same token. Tools: `drives`, `list`, `file_info`, `move_to_fast`,
-`move_to_slow`, `jobs`, `cancel_job`. There is no delete over MCP.
+Streamable HTTP at `/mcp`, with the same token. Tools: `drives`, `list`, `file_info`, `search`, `totals`,
+`move_to_fast`, `move_to_slow`, `jobs`, `activity`, `cancel_job`. There is no delete and no settings change over MCP.
 
 ```sh
 claude mcp add --transport http mergefs http://<host>:8080/mcp --header "Authorization: Bearer <token>"

@@ -1,5 +1,5 @@
-// Package mcp is the MCP adapter: seven tools over streamable HTTP at /mcp, behind the same token as the REST API
-// (the HTTP adapter checks it). No delete over MCP in v1.
+// Package mcp is the MCP adapter: ten tools over streamable HTTP at /mcp, behind the same token as the REST API
+// (the HTTP adapter checks it). No delete and no settings over MCP.
 package mcp
 
 import (
@@ -14,9 +14,12 @@ import (
 	canceljob "github.com/brushknight/mergefs/internal/ports/in/commands/cancel_job"
 	movetofast "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_fast"
 	movetoslow "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_slow"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/activity"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 	"github.com/brushknight/mergefs/internal/ports/in/usecases"
 )
@@ -48,9 +51,22 @@ type JobsIn struct {
 	Limit int    `json:"limit,omitempty" jsonschema:"how many, newest first (default 50)"`
 }
 
-// CancelIn names a job.
+// CancelIn names a job or a move.
 type CancelIn struct {
-	ID int64 `json:"id" jsonschema:"the job id"`
+	ID    int64 `json:"id,omitempty" jsonschema:"one job's id"`
+	Group int64 `json:"group,omitempty" jsonschema:"or a move's id (from move_to_fast, move_to_slow or activity): cancels every file of it still waiting or moving"`
+}
+
+// SearchIn is a search.
+type SearchIn struct {
+	Q      string `json:"q" jsonschema:"text in a file or folder name, case blind; with a slash in it, text in a file's whole path"`
+	Offset int    `json:"offset,omitempty" jsonschema:"skip this many matches (pages)"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"how many matches (default 100)"`
+}
+
+// ActivityIn picks how many moves.
+type ActivityIn struct {
+	Limit int `json:"limit,omitempty" jsonschema:"how many moves, newest first (default 10)"`
 }
 
 // DrivesOut is both branches' capacity.
@@ -79,7 +95,8 @@ type JobsOut struct {
 
 // CancelOut confirms a cancel.
 type CancelOut struct {
-	Cancelled int64 `json:"cancelled"`
+	Cancelled      int64 `json:"cancelled,omitempty"`
+	CancelledGroup int64 `json:"cancelled_group,omitempty"`
 }
 
 func toJob(j domain.Job) Job {
@@ -87,7 +104,7 @@ func toJob(j domain.Job) Job {
 		Error: j.Error, CreatedAt: j.CreatedAt, FinishedAt: j.FinishedAt}
 }
 
-// NewServer returns the MCP server with its seven tools.
+// NewServer returns the MCP server with its ten tools.
 func NewServer(uc usecases.UseCases, version string) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "mergefs", Version: version}, &sdk.ServerOptions{Instructions: instructions})
 	ro := &sdk.ToolAnnotations{ReadOnlyHint: true}
@@ -138,9 +155,28 @@ func NewServer(uc usecases.UseCases, version string) *sdk.Server {
 			}
 			return nil, out, err
 		})
-	sdk.AddTool(s, &sdk.Tool{Name: "cancel_job", Description: "Cancel a queued or running job. The source copy is never touched; a half-written copy is removed."},
+	sdk.AddTool(s, &sdk.Tool{Name: "cancel_job", Description: "Cancel a queued or running job, or (group) every file of a move still waiting or moving. The source copy is never touched; a half-written copy is removed."},
 		func(ctx context.Context, _ *sdk.CallToolRequest, a CancelIn) (*sdk.CallToolResult, CancelOut, error) {
-			return nil, CancelOut{Cancelled: a.ID}, uc.CancelJob.Handle(ctx, canceljob.Command{ID: a.ID})
+			err := uc.CancelJob.Handle(ctx, canceljob.Command{ID: a.ID, Group: a.Group})
+			if a.Group > 0 {
+				return nil, CancelOut{CancelledGroup: a.Group}, err
+			}
+			return nil, CancelOut{Cancelled: a.ID}, err
+		})
+	sdk.AddTool(s, &sdk.Tool{Name: "search", Description: "Find files and folders anywhere in the merged folder by name (or files by path, with a slash in the text): where each is, folders first, in pages with a total.", Annotations: ro},
+		func(ctx context.Context, _ *sdk.CallToolRequest, a SearchIn) (*sdk.CallToolResult, in.Search, error) {
+			r, err := uc.Search.Handle(ctx, search.Query{Text: a.Q, Offset: a.Offset, Limit: a.Limit})
+			return nil, r, err
+		})
+	sdk.AddTool(s, &sdk.Tool{Name: "totals", Description: "How many files and folders the merged folder holds, their bytes, and how many are on fast and in safe storage.", Annotations: ro},
+		func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (*sdk.CallToolResult, in.Totals, error) {
+			t, err := uc.Totals.Handle(ctx, totals.Query{})
+			return nil, t, err
+		})
+	sdk.AddTool(s, &sdk.Tool{Name: "activity", Description: "Moves people asked for, newest first, each as one line: files, state, bytes done, the file moving now, speed (bytes a second) and seconds left; plus how many background copies are open.", Annotations: ro},
+		func(ctx context.Context, _ *sdk.CallToolRequest, a ActivityIn) (*sdk.CallToolResult, in.Activity, error) {
+			r, err := uc.Activity.Handle(ctx, activity.Query{Limit: a.Limit})
+			return nil, r, err
 		})
 	return s
 }

@@ -3,6 +3,7 @@ package mcp_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -21,10 +22,13 @@ import (
 	canceljob "github.com/brushknight/mergefs/internal/ports/in/commands/cancel_job"
 	movetofast "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_fast"
 	movetoslow "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_slow"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/activity"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 	"github.com/brushknight/mergefs/internal/ports/in/usecases"
 )
@@ -36,8 +40,10 @@ type moveRequest struct {
 }
 
 type fake struct {
-	moves  []moveRequest
-	states []domain.JobState
+	moves          []moveRequest
+	states         []domain.JobState
+	cancelledGroup int64
+	search         string
 }
 
 // uc puts the fake behind the handler bundle; handlers the tools never call stay nil.
@@ -50,7 +56,13 @@ func (f *fake) uc() usecases.UseCases {
 			MoveToSlow: movetoslow.HandlerFunc(func(ctx context.Context, c movetoslow.Command) (in.MoveResult, error) {
 				return f.Move(ctx, moveRequest{Paths: c.Paths, To: domain.Slow, Force: c.Force})
 			}),
-			CancelJob: canceljob.HandlerFunc(func(ctx context.Context, c canceljob.Command) error { return f.CancelJob(ctx, c.ID) }),
+			CancelJob: canceljob.HandlerFunc(func(ctx context.Context, c canceljob.Command) error {
+				if c.Group > 0 {
+					f.cancelledGroup = c.Group
+					return nil
+				}
+				return f.CancelJob(ctx, c.ID)
+			}),
 		},
 		Queries: usecases.Queries{
 			Drives:   drives.HandlerFunc(func(ctx context.Context, _ drives.Query) ([]in.Drive, error) { return f.Drives(ctx) }),
@@ -58,6 +70,16 @@ func (f *fake) uc() usecases.UseCases {
 			FileInfo: fileinfo.HandlerFunc(func(ctx context.Context, q fileinfo.Query) (in.FileInfo, error) { return f.File(ctx, q.Path) }),
 			Jobs: jobs.HandlerFunc(func(ctx context.Context, q jobs.Query) ([]domain.Job, error) {
 				return f.Jobs(ctx, q.States, q.Limit)
+			}),
+			Search: search.HandlerFunc(func(_ context.Context, q search.Query) (in.Search, error) {
+				f.search = fmt.Sprintf("%s %d", q.Text, q.Limit)
+				return in.Search{Query: q.Text, Total: 1, Items: []in.SearchItem{{Name: "C0001.MP4", Path: "s/C0001.MP4", Kind: "file"}}}, nil
+			}),
+			Totals: totals.HandlerFunc(func(context.Context, totals.Query) (in.Totals, error) {
+				return in.Totals{Counts: in.Counts{Files: 5}, Folders: 2}, nil
+			}),
+			Activity: activity.HandlerFunc(func(context.Context, activity.Query) (in.Activity, error) {
+				return in.Activity{Moves: []in.Move{{ID: 1, To: domain.Slow, Files: 3, State: "running"}}}, nil
 			}),
 			Health: health.HandlerFunc(func(context.Context, health.Query) (in.Health, error) { return in.Health{OK: true}, nil }),
 		},
@@ -138,7 +160,7 @@ func TestToolsNeedTheToken(t *testing.T) {
 	}
 }
 
-func TestSevenToolsNoDelete(t *testing.T) {
+func TestTenToolsNoDelete(t *testing.T) {
 	_, srv := setup(t)
 	s, err := connect(t, srv.URL+"/mcp", "tok")
 	if err != nil {
@@ -154,7 +176,7 @@ func TestSevenToolsNoDelete(t *testing.T) {
 		names = append(names, tl.Name)
 	}
 	sort.Strings(names)
-	if got := strings.Join(names, " "); got != "cancel_job drives file_info jobs list move_to_fast move_to_slow" {
+	if got := strings.Join(names, " "); got != "activity cancel_job drives file_info jobs list move_to_fast move_to_slow search totals" {
 		t.Fatalf("tools: %s", got)
 	}
 }
@@ -193,5 +215,17 @@ func TestToolCalls(t *testing.T) {
 	}
 	if _, isErr := call(t, s, "cancel_job", map[string]any{"id": 99}); !isErr {
 		t.Fatal("cancel of a finished job is not an error")
+	}
+	if m, isErr := call(t, s, "cancel_job", map[string]any{"group": 4}); isErr || m["cancelled_group"].(float64) != 4 || f.cancelledGroup != 4 {
+		t.Fatalf("cancel a move %v", m)
+	}
+	if m, _ := call(t, s, "search", map[string]any{"q": "C00", "limit": 5}); m["total"].(float64) != 1 || f.search != "C00 5" {
+		t.Fatalf("search %v %s", m, f.search)
+	}
+	if m, _ := call(t, s, "totals", nil); m["folders"].(float64) != 2 {
+		t.Fatalf("totals %v", m)
+	}
+	if m, _ := call(t, s, "activity", nil); len(m["moves"].([]any)) != 1 {
+		t.Fatalf("activity %v", m)
 	}
 }

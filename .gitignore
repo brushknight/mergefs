@@ -11,6 +11,7 @@
 /docs/fixes-*.md
 /docs/*-task.md
 /docs/hero-brief/
+/docs/design-v2/
 
 # Build output
 /bin/
