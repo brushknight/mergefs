@@ -160,6 +160,6 @@ claude mcp add --transport http mergefs http://<host>:8080/mcp --header "Authori
 |---|---|
 | `make test` | Go tests (domain, use cases on temp folders, adapters, import rules) |
 | `make test-linux` | The same in a Linux container (the copier's Linux-only calls) |
-| `make e2e` | Playwright on the real binary: open a folder, move, see progress |
+| `make e2e` | Playwright on the real binary: sign in, moves, search, menu, delete, settings, trouble, dark |
 | `make test-mount`, `make test-stack` | The containers on a throwaway Docker host (docker:dind): restarts, hard kills, renames and deletes through the merged folder, a kill in the middle of a copy |
 | `make image-multiarch` | Both images for amd64 and arm64 |
