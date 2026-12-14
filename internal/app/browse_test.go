@@ -63,7 +63,7 @@ func TestSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Total != 3 || len(r.Items) != 3 {
+	if r.Total != 3 || len(r.Items) != 3 || r.Files != 3 || r.InFolders != 2 {
 		t.Fatalf("c000: %+v", r)
 	}
 	if r.Items[0].Path != "2026-11-20_travel/c0003.mp4" || r.Items[0].Folder != "2026-11-20_travel" || r.Items[0].Kind != "file" {

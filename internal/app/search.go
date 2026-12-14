@@ -57,7 +57,12 @@ func (s *Service) search(ctx context.Context, q string, offset, limit int) (in.S
 		dirs = append(dirs, d)
 	}
 	sort.Strings(dirs)
-	res := in.Search{Query: q, Total: len(dirs) + len(files), Offset: offset, Limit: limit, Items: []in.SearchItem{}}
+	parents := map[string]bool{}
+	for _, f := range files {
+		parents[domain.Parent(f.Path)] = true
+	}
+	res := in.Search{Query: q, Total: len(dirs) + len(files), Files: len(files), InFolders: len(parents), Offset: offset,
+		Limit: limit, Items: []in.SearchItem{}}
 	for i := offset; i < res.Total && len(res.Items) < limit; i++ {
 		if i < len(dirs) {
 			d := dirs[i]

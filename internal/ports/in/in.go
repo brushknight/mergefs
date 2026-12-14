@@ -95,11 +95,13 @@ type SearchItem struct {
 
 // Search is one page of matches: folders first, then files, by path.
 type Search struct {
-	Query  string       `json:"query"`
-	Total  int          `json:"total"`
-	Offset int          `json:"offset"`
-	Limit  int          `json:"limit"`
-	Items  []SearchItem `json:"items"`
+	Query     string       `json:"query"`
+	Total     int          `json:"total"`      // matches: folders and files
+	Files     int          `json:"files"`      // of them files
+	InFolders int          `json:"in_folders"` // the folders those files are in
+	Offset    int          `json:"offset"`
+	Limit     int          `json:"limit"`
+	Items     []SearchItem `json:"items"`
 }
 
 // Totals sums up the whole merged folder.
