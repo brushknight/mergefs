@@ -4,22 +4,27 @@ import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "@/lib/utils";
 
+// The shadcn button, in the v2 shapes: 32 high, radius 5; row buttons 72 x 26.
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[5px] text-[14px] leading-[18px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-safe disabled:pointer-events-none disabled:opacity-40 cursor-pointer select-none",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:opacity-90",
-        outline: "border bg-card hover:bg-muted",
-        ghost: "hover:bg-muted",
+        main: "bg-ink text-on-ink hover:opacity-90",
+        quiet: "bg-quiet text-ink hover:brightness-95",
+        sheet: "bg-sheet text-ink hover:bg-quiet",
+        outline: "border border-hair bg-sheet text-ink hover:bg-quiet",
+        ghost: "text-ink hover:bg-quiet",
+        danger: "bg-warn text-white hover:opacity-90",
       },
       size: {
-        default: "h-9 px-4 py-2",
-        sm: "h-7 rounded-md px-2.5 text-xs",
-        icon: "size-6",
+        default: "h-8 px-3",
+        row: "h-[26px] w-[72px] px-0 text-[13px] leading-4",
+        icon: "size-8 px-0",
+        small: "size-[26px] px-0",
       },
     },
-    defaultVariants: { variant: "default", size: "default" },
+    defaultVariants: { variant: "quiet", size: "default" },
   },
 );
 

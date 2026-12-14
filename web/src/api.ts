@@ -31,6 +31,7 @@ export interface JobBrief {
 
 export interface Job extends JobBrief {
   path: string;
+  group?: number;
   error?: string;
 }
 
@@ -40,6 +41,7 @@ export interface Counts {
   on_slow: number;
   bytes: number;
   fast_bytes: number;
+  slow_bytes: number;
   pinned: number;
 }
 
@@ -62,12 +64,97 @@ export interface Entry {
 export interface Tree {
   path: string;
   fast_only: boolean;
+  total: number;
+  offset: number;
+  limit: number;
   entries: Entry[];
 }
 
+export interface SearchItem {
+  name: string;
+  path: string;
+  folder: string;
+  kind: "file" | "folder";
+  size: number;
+  on_fast: boolean;
+  on_slow: boolean;
+  state?: State;
+  pinned?: boolean;
+  counts?: Counts;
+}
+
+export interface Search {
+  query: string;
+  total: number;
+  files: number;
+  in_folders: number;
+  offset: number;
+  limit: number;
+  items: SearchItem[];
+}
+
+export interface Totals extends Counts {
+  folders: number;
+}
+
+export interface FileInfo {
+  path: string;
+  size: number;
+  blake3?: string;
+  on_fast: boolean;
+  on_slow: boolean;
+  state: State;
+  slow_stale: boolean;
+  slow_verified_at?: number;
+  pinned: boolean;
+  fast_only: boolean;
+  job?: JobBrief;
+}
+
 export interface MoveResult {
+  group?: number;
   jobs: number[];
   skipped: { path: string; reason: string }[];
+}
+
+export interface Move {
+  id: number;
+  to: Location;
+  name?: string;
+  files: number;
+  bytes: number;
+  state: "queued" | "running" | "done" | "failed" | "partial" | "cancelled";
+  done: number;
+  failed: number;
+  cancelled: number;
+  waiting: number;
+  bytes_done: number;
+  percent: number;
+  current?: string;
+  speed?: number;
+  seconds_left?: number;
+  error?: string;
+  failed_path?: string;
+  created_at: number;
+  finished_at?: number;
+}
+
+export interface Activity {
+  moves: Move[];
+  background: { queued: number; running: number };
+}
+
+export interface Settings {
+  merged_folder: {
+    server_path: string;
+    mounted: "mounted" | "not mounted" | "not checked";
+    smb_address: string;
+    windows_address: string;
+    windows_from_smb: boolean;
+  };
+  storages: { name: Location; path: string }[];
+  token_source: "env" | "file";
+  scan_every_seconds: number;
 }
 
 export interface Health {
@@ -86,35 +173,69 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token.get()}`,
-      ...(body ? { "Content-Type": "application/json" } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+/** The service did not answer at all (down, restarting, no network). */
+export class NoAnswer extends Error {}
+
+async function call<T>(method: string, path: string, body?: unknown, tok = token.get()): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: {
+        Authorization: `Bearer ${tok}`,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new NoAnswer("no answer");
+  }
   if (res.status === 401) throw new Unauthorized("wrong token");
+  if (res.status === 502 || res.status === 504) throw new NoAnswer(res.statusText); // a proxy in front, service down
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new ApiError(data.error ?? res.statusText, res.status);
   return data as T;
 }
 
+const q = encodeURIComponent;
+
 export const api = {
-  health: async (): Promise<Health> => (await fetch("/healthz")).json(),
+  health: async (): Promise<Health> => {
+    try {
+      return await (await fetch("/healthz")).json();
+    } catch {
+      throw new NoAnswer("no answer");
+    }
+  },
+  /** Checks a token before keeping it. */
+  check: (tok: string) => call<{ drives: Drive[] }>("GET", "/api/v1/drives", undefined, tok),
   drives: async () => (await call<{ drives: Drive[] }>("GET", "/api/v1/drives")).drives,
-  tree: (path: string) => call<Tree>("GET", `/api/v1/tree?path=${encodeURIComponent(path)}`),
-  jobs: async (states: string) => (await call<{ jobs: Job[] }>("GET", `/api/v1/jobs?state=${states}`)).jobs,
+  totals: () => call<Totals>("GET", "/api/v1/totals"),
+  tree: (path: string, offset = 0, limit = 200) =>
+    call<Tree>("GET", `/api/v1/tree?path=${q(path)}&offset=${offset}&limit=${limit}`),
+  search: (text: string, offset = 0, limit = 100) =>
+    call<Search>("GET", `/api/v1/search?q=${q(text)}&offset=${offset}&limit=${limit}`),
+  file: (path: string) => call<FileInfo>("GET", `/api/v1/files?path=${q(path)}`),
   move: (paths: string[], to: Location, force = false) =>
     call<MoveResult>("POST", "/api/v1/moves", { paths, to, ...(force ? { force } : {}) }),
+  cancelJob: (id: number) => call<unknown>("DELETE", `/api/v1/jobs/${id}`),
+  cancelMove: (id: number) => call<unknown>("DELETE", `/api/v1/activity/${id}`),
+  activity: (limit = 5) => call<Activity>("GET", `/api/v1/activity?limit=${limit}`),
+  pin: (path: string, pinned: boolean) => call<MoveResult>("POST", "/api/v1/files/pin", { path, pinned }),
+  fastOnly: (path: string, fast_only: boolean) => call<unknown>("POST", "/api/v1/folders/fast-only", { path, fast_only }),
+  remove: (path: string) => call<unknown>("DELETE", `/api/v1/files?path=${q(path)}&confirm=${q(path)}`),
+  settings: () => call<Settings>("GET", "/api/v1/settings"),
+  saveSettings: (s: { smb_address?: string; windows_address?: string }) =>
+    call<{ settings: Settings }>("PUT", "/api/v1/settings", s),
+  scan: () => call<unknown>("POST", "/api/v1/scan"),
 };
 
 export type ServerEvent =
   | { type: "job"; job: Job }
   | { type: "file"; path: string }
   | { type: "drives" }
-  | { type: "scan" };
+  | { type: "scan" }
+  | { type: "settings" };
 
 /**
  * Follows GET /api/v1/events (fetch, not EventSource, so the token goes in a header, never in a URL). Reconnects
