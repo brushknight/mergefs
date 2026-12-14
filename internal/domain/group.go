@@ -8,6 +8,7 @@ type Group struct {
 	ID        int64
 	To        Location
 	Name      string // the one file or folder asked for; "" when several were
+	Path      string // and its path
 	Files     int
 	Bytes     int64
 	CreatedAt int64

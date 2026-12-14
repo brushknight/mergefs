@@ -125,7 +125,7 @@ func (s *Service) move(ctx context.Context, req moveReq) (in.MoveResult, error) 
 	if len(queue) > 0 {
 		g := domain.Group{To: req.To, Files: len(queue), CreatedAt: s.clock.Now().Unix()}
 		if len(paths) == 1 {
-			g.Name = domain.Base(paths[0])
+			g.Name, g.Path = domain.Base(paths[0]), paths[0]
 		}
 		for _, j := range queue {
 			g.Bytes += j.Size

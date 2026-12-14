@@ -75,7 +75,7 @@ func (s *Service) activity(ctx context.Context, limit int) (in.Activity, error) 
 	for _, g := range groups {
 		run, current := s.runningBytes(g.ID)
 		m := in.Move{
-			ID: g.ID, To: g.To, Name: g.Name, Files: g.Files, Bytes: g.Bytes, State: g.State(),
+			ID: g.ID, To: g.To, Name: g.Name, Path: g.Path, Files: g.Files, Bytes: g.Bytes, State: g.State(),
 			Done: g.Done, Failed: g.Failed, Cancelled: g.Cancelled, Waiting: g.Queued,
 			BytesDone: g.DoneBytes + run, Current: current, Error: g.Error, FailedPath: g.ErrorPath,
 			CreatedAt: g.CreatedAt, FinishedAt: g.FinishedAt,

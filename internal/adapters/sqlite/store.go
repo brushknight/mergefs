@@ -405,15 +405,15 @@ func (s *Store) SaveSettings(ctx context.Context, st domain.Settings) error {
 
 // AddGroup saves a move's group.
 func (s *Store) AddGroup(ctx context.Context, g domain.Group) (int64, error) {
-	r, err := s.db.ExecContext(ctx, `INSERT INTO groups (kind, name, files, bytes, created_at) VALUES (?, ?, ?, ?, ?)`,
-		g.To, g.Name, g.Files, g.Bytes, g.CreatedAt)
+	r, err := s.db.ExecContext(ctx, `INSERT INTO groups (kind, name, path, files, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		g.To, g.Name, g.Path, g.Files, g.Bytes, g.CreatedAt)
 	if err != nil {
 		return 0, err
 	}
 	return r.LastInsertId()
 }
 
-const groupStats = `SELECT g.id, g.kind, g.name, g.files, g.bytes, g.created_at,
+const groupStats = `SELECT g.id, g.kind, g.name, g.path, g.files, g.bytes, g.created_at,
 	coalesce(sum(j.state = 'queued'), 0), coalesce(sum(j.state = 'running'), 0), coalesce(sum(j.state = 'done'), 0),
 	coalesce(sum(j.state = 'failed'), 0), coalesce(sum(j.state = 'cancelled'), 0),
 	coalesce(sum(CASE WHEN j.state = 'done' THEN j.size ELSE 0 END), 0), coalesce(max(j.finished_at), 0),
@@ -423,7 +423,7 @@ const groupStats = `SELECT g.id, g.kind, g.name, g.files, g.bytes, g.created_at,
 
 func scanGroup(r scanner) (domain.GroupStats, error) {
 	var g domain.GroupStats
-	err := r.Scan(&g.ID, &g.To, &g.Name, &g.Files, &g.Bytes, &g.CreatedAt, &g.Queued, &g.Running, &g.Done, &g.Failed,
+	err := r.Scan(&g.ID, &g.To, &g.Name, &g.Path, &g.Files, &g.Bytes, &g.CreatedAt, &g.Queued, &g.Running, &g.Done, &g.Failed,
 		&g.Cancelled, &g.DoneBytes, &g.FinishedAt, &g.Error, &g.ErrorPath)
 	if g.Open() {
 		g.FinishedAt = 0

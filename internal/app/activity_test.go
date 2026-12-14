@@ -73,7 +73,7 @@ func TestActivityGroupsAMove(t *testing.T) {
 		t.Fatalf("activity %v %+v", err, act)
 	}
 	m := act.Moves[0]
-	if m.ID != res.Group || m.To != domain.Slow || m.Name != "shoot" || m.Files != 3 || m.Bytes != 12 || m.State != "queued" ||
+	if m.ID != res.Group || m.To != domain.Slow || m.Name != "shoot" || m.Path != "shoot" || m.Files != 3 || m.Bytes != 12 || m.State != "queued" ||
 		m.Waiting != 3 || m.BytesDone != 0 || m.SecondsLeft != nil {
 		t.Fatalf("queued %+v", m)
 	}
@@ -86,7 +86,7 @@ func TestActivityGroupsAMove(t *testing.T) {
 	// a second move is newer, so first; a one-file move is named by its file
 	res2, _ := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"shoot/a.mov", "other.mov"}, To: domain.Fast})
 	act, _ = e.svc.Activity(e.ctx, 0)
-	if len(act.Moves) != 2 || act.Moves[0].ID != res2.Group || act.Moves[0].Name != "" || act.Moves[0].Files != 1 || act.Moves[0].To != domain.Fast {
+	if len(act.Moves) != 2 || act.Moves[0].ID != res2.Group || act.Moves[0].Name != "" || act.Moves[0].Path != "" || act.Moves[0].Files != 1 || act.Moves[0].To != domain.Fast {
 		t.Fatalf("second %+v", act.Moves)
 	}
 	if act, _ = e.svc.Activity(e.ctx, 1); len(act.Moves) != 1 {

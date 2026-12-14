@@ -181,6 +181,7 @@ type Move struct {
 	ID          int64           `json:"id"`
 	To          domain.Location `json:"to"`
 	Name        string          `json:"name,omitempty"` // the one file or folder asked for
+	Path        string          `json:"path,omitempty"` // and where it is
 	Files       int             `json:"files"`
 	Bytes       int64           `json:"bytes"`
 	State       string          `json:"state"` // queued, running, done, failed, partial, cancelled
