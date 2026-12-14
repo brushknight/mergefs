@@ -161,3 +161,16 @@ func TestNeedsProtect(t *testing.T) {
 		t.Error("changed after protect")
 	}
 }
+
+func TestSearchText(t *testing.T) {
+	if _, _, ok := SearchText("  "); ok {
+		t.Fatal("blank is no search")
+	}
+	q, byPath, _ := SearchText(" Shoot/A ")
+	if q != "shoot/a" || !byPath {
+		t.Fatalf("%q %v", q, byPath)
+	}
+	if !MatchName("c000", "C0001.MP4") || MatchName("c000", "B0001.MP4") {
+		t.Fatal("match")
+	}
+}

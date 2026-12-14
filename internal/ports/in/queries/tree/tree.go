@@ -9,7 +9,9 @@ import (
 
 // Query is the request as data.
 type Query struct {
-	Path string `json:"path"`
+	Path   string `json:"path"`
+	Offset int    `json:"offset,omitempty"`
+	Limit  int    `json:"limit,omitempty"` // 0: the default page
 }
 
 // Handler runs the use case. The REST and MCP adapters depend on it; app implements it.

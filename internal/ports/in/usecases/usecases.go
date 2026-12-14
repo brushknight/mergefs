@@ -16,6 +16,8 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 )
 
@@ -39,6 +41,8 @@ type Queries struct {
 	Jobs     jobs.Handler
 	Job      job.Handler
 	Health   health.Handler
+	Search   search.Handler
+	Totals   totals.Handler
 }
 
 // UseCases is every handler.

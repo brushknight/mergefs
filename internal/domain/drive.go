@@ -14,6 +14,7 @@ type Counts struct {
 	OnSlow    int64 // with a current slow copy (safe)
 	Bytes     int64
 	FastBytes int64
+	SlowBytes int64 // with a current slow copy
 	Pinned    int64
 }
 

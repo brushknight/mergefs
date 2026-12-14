@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,8 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 	"github.com/brushknight/mergefs/internal/ports/in/usecases"
 )
@@ -114,8 +117,19 @@ func (f *fake) uc() usecases.UseCases {
 			Scan: scancmd.HandlerFunc(func(ctx context.Context, _ scancmd.Command) error { return f.Scan(ctx) }),
 		},
 		Queries: usecases.Queries{
-			Drives:   drives.HandlerFunc(func(ctx context.Context, _ drives.Query) ([]in.Drive, error) { return f.Drives(ctx) }),
-			Tree:     tree.HandlerFunc(func(ctx context.Context, q tree.Query) (in.Tree, error) { return f.Tree(ctx, q.Path) }),
+			Drives: drives.HandlerFunc(func(ctx context.Context, _ drives.Query) ([]in.Drive, error) { return f.Drives(ctx) }),
+			Tree: tree.HandlerFunc(func(ctx context.Context, q tree.Query) (in.Tree, error) {
+				if q.Offset != 0 || q.Limit != 0 {
+					return in.Tree{Path: q.Path, Offset: q.Offset, Limit: q.Limit}, f.call(fmt.Sprintf("tree %s %d %d", q.Path, q.Offset, q.Limit))
+				}
+				return f.Tree(ctx, q.Path)
+			}),
+			Search: search.HandlerFunc(func(_ context.Context, q search.Query) (in.Search, error) {
+				return in.Search{Query: q.Text, Total: 1, Items: []in.SearchItem{}}, f.call(fmt.Sprintf("search %s %d %d", q.Text, q.Offset, q.Limit))
+			}),
+			Totals: totals.HandlerFunc(func(context.Context, totals.Query) (in.Totals, error) {
+				return in.Totals{Counts: in.Counts{Files: 9}, Folders: 3}, f.call("totals")
+			}),
 			FileInfo: fileinfo.HandlerFunc(func(ctx context.Context, q fileinfo.Query) (in.FileInfo, error) { return f.File(ctx, q.Path) }),
 			Jobs: jobs.HandlerFunc(func(ctx context.Context, q jobs.Query) ([]domain.Job, error) {
 				return f.Jobs(ctx, q.States, q.Limit)
@@ -320,5 +334,30 @@ func TestWebFallback(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		t.Fatalf("%d", res.StatusCode)
+	}
+}
+
+func TestBrowseCalls(t *testing.T) {
+	f, _, srv := setup()
+	defer srv.Close()
+	if code, m := do(t, srv, "GET", "/api/v1/tree?path=big&offset=500&limit=100", "", true); code != 200 || m["offset"].(float64) != 500 {
+		t.Fatalf("tree page %d %v", code, m)
+	}
+	if code, _ := do(t, srv, "GET", "/api/v1/tree?path=big&offset=x", "", true); code != 400 {
+		t.Fatalf("bad offset %d", code)
+	}
+	if code, m := do(t, srv, "GET", "/api/v1/search?q=C00&offset=10&limit=5", "", true); code != 200 || m["total"].(float64) != 1 {
+		t.Fatalf("search %d %v", code, m)
+	}
+	if code, m := do(t, srv, "GET", "/api/v1/totals", "", true); code != 200 || m["folders"].(float64) != 3 || m["files"].(float64) != 9 {
+		t.Fatalf("totals %d %v", code, m)
+	}
+	f.err = in.ErrBadQuery
+	if code, _ := do(t, srv, "GET", "/api/v1/search?q=", "", true); code != 400 {
+		t.Fatalf("bad query %d", code)
+	}
+	want := "tree big 500 100|search C00 10 5|totals|search  0 0"
+	if got := strings.Join(f.calls, "|"); got != want {
+		t.Fatalf("calls %s", got)
 	}
 }

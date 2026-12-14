@@ -29,6 +29,8 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 	"github.com/brushknight/mergefs/internal/ports/in/usecases"
 )
@@ -53,6 +55,8 @@ func New(uc usecases.UseCases, events in.Events, token string, log *slog.Logger,
 	s.mux.Handle("GET /api/v1/drives", auth(s.drives))
 	s.mux.Handle("GET /api/v1/tree", auth(s.tree))
 	s.mux.Handle("GET /api/v1/files", auth(s.file))
+	s.mux.Handle("GET /api/v1/search", auth(s.search))
+	s.mux.Handle("GET /api/v1/totals", auth(s.totals))
 	s.mux.Handle("DELETE /api/v1/files", auth(s.deleteFile))
 	s.mux.Handle("POST /api/v1/files/rename", auth(s.rename))
 	s.mux.Handle("POST /api/v1/files/pin", auth(s.pin))
@@ -108,7 +112,7 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	code := 0
 	switch {
-	case errors.Is(err, in.ErrBadPath), errors.Is(err, in.ErrBadMove), errors.Is(err, in.ErrConfirm),
+	case errors.Is(err, in.ErrBadPath), errors.Is(err, in.ErrBadMove), errors.Is(err, in.ErrConfirm), errors.Is(err, in.ErrBadQuery),
 		errors.Is(err, in.ErrNotFolder), errors.Is(err, in.ErrNotFile):
 		code = http.StatusBadRequest
 	case errors.Is(err, in.ErrNotFound):
@@ -154,7 +158,51 @@ func (s *Server) drives(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
-	t, err := s.uc.Tree.Handle(r.Context(), tree.Query{Path: r.URL.Query().Get("path")})
+	offset, limit, ok := page(w, r)
+	if !ok {
+		return
+	}
+	t, err := s.uc.Tree.Handle(r.Context(), tree.Query{Path: r.URL.Query().Get("path"), Offset: offset, Limit: limit})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+// page reads offset and limit (both optional, 0 or more).
+func page(w http.ResponseWriter, r *http.Request) (offset, limit int, ok bool) {
+	for _, p := range []struct {
+		name string
+		v    *int
+	}{{"offset", &offset}, {"limit", &limit}} {
+		if v := r.URL.Query().Get(p.name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				writeErr(w, http.StatusBadRequest, p.name+" must be a number, 0 or more")
+				return 0, 0, false
+			}
+			*p.v = n
+		}
+	}
+	return offset, limit, true
+}
+
+func (s *Server) search(w http.ResponseWriter, r *http.Request) {
+	offset, limit, ok := page(w, r)
+	if !ok {
+		return
+	}
+	res, err := s.uc.Search.Handle(r.Context(), search.Query{Text: r.URL.Query().Get("q"), Offset: offset, Limit: limit})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) totals(w http.ResponseWriter, r *http.Request) {
+	t, err := s.uc.Totals.Handle(r.Context(), totals.Query{})
 	if err != nil {
 		s.fail(w, r, err)
 		return

@@ -69,9 +69,35 @@ func brief(j domain.Job) *in.JobBrief {
 	return &in.JobBrief{ID: j.ID, Kind: j.Kind, State: j.State, BytesDone: j.BytesDone, BytesTotal: j.BytesTotal}
 }
 
-// tree lists one folder's children from both branches, joined with the index.
-func (s *Service) tree(ctx context.Context, path string) (in.Tree, error) {
+// DefaultTreeLimit is a tree page when the query sets no limit; MaxTreeLimit caps a page.
+const (
+	DefaultTreeLimit = 500
+	MaxTreeLimit     = 5000
+)
+
+func pageOf(offset, limit, def, max int) (int, int, error) {
+	if offset < 0 || limit < 0 {
+		return 0, 0, fmt.Errorf("%w: offset and limit are 0 or more", in.ErrBadQuery)
+	}
+	if limit == 0 {
+		limit = def
+	}
+	return offset, min(limit, max), nil
+}
+
+func counts(c domain.Counts) *in.Counts {
+	return &in.Counts{Files: c.Files, OnFast: c.OnFast, OnSlow: c.OnSlow, Bytes: c.Bytes, FastBytes: c.FastBytes,
+		SlowBytes: c.SlowBytes, Pinned: c.Pinned}
+}
+
+// tree lists one page of a folder's children from both branches, joined with the index. Names are sorted first
+// (folders, then files); only the page's entries are worked out.
+func (s *Service) tree(ctx context.Context, path string, offset, limit int) (in.Tree, error) {
 	dir, err := cleanPath(path)
+	if err != nil {
+		return in.Tree{}, err
+	}
+	offset, limit, err = pageOf(offset, limit, DefaultTreeLimit, MaxTreeLimit)
 	if err != nil {
 		return in.Tree{}, err
 	}
@@ -86,6 +112,34 @@ func (s *Service) tree(ctx context.Context, path string) (in.Tree, error) {
 		}
 		return in.Tree{}, errors.Join(ferr, serr)
 	}
+	type child struct {
+		name     string
+		e        out.Entry
+		onF, onS bool
+	}
+	var kids []child
+	for n, fe := range fastList {
+		_, onS := slowList[n]
+		kids = append(kids, child{n, fe, true, onS})
+	}
+	for n, se := range slowList {
+		if _, onF := fastList[n]; !onF {
+			kids = append(kids, child{n, se, false, true})
+		}
+	}
+	sort.Slice(kids, func(i, k int) bool {
+		a, b := kids[i], kids[k]
+		if (a.e.Kind == out.KindDir) != (b.e.Kind == out.KindDir) {
+			return a.e.Kind == out.KindDir
+		}
+		return a.name < b.name
+	})
+	t := in.Tree{Path: dir, FastOnly: s.br.FastOnly(dir), Total: len(kids), Offset: offset, Limit: limit, Entries: []in.Entry{}}
+	if offset >= len(kids) {
+		return t, nil
+	}
+	kids = kids[offset:min(len(kids), offset+limit)]
+
 	recs, err := s.store.FilesIn(ctx, dir)
 	if err != nil {
 		return in.Tree{}, err
@@ -100,22 +154,8 @@ func (s *Service) tree(ctx context.Context, path string) (in.Tree, error) {
 	}
 	pins := s.br.Pins(dir)
 	now := s.clock.Now()
-	t := in.Tree{Path: dir, FastOnly: s.br.FastOnly(dir), Entries: []in.Entry{}}
-
-	names := map[string]bool{}
-	for n := range fastList {
-		names[n] = true
-	}
-	for n := range slowList {
-		names[n] = true
-	}
-	for n := range names {
-		fe, onF := fastList[n]
-		se, onS := slowList[n]
-		e := fe
-		if !onF {
-			e = se
-		}
+	for _, k := range kids {
+		n, e, onF, onS := k.name, k.e, k.onF, k.onS
 		p := domain.Join(dir, n)
 		en := in.Entry{Name: n, Path: p, Kind: string(e.Kind), OnFast: onF, OnSlow: onS}
 		switch e.Kind {
@@ -124,7 +164,7 @@ func (s *Service) tree(ctx context.Context, path string) (in.Tree, error) {
 			if err != nil {
 				return in.Tree{}, err
 			}
-			en.Counts = &in.Counts{Files: c.Files, OnFast: c.OnFast, OnSlow: c.OnSlow, Bytes: c.Bytes, FastBytes: c.FastBytes, Pinned: c.Pinned}
+			en.Counts = counts(c)
 			en.Size = c.Bytes
 			en.FastOnly = t.FastOnly || s.br.FastOnly(p)
 			for jp := range open {
@@ -150,13 +190,6 @@ func (s *Service) tree(ctx context.Context, path string) (in.Tree, error) {
 		}
 		t.Entries = append(t.Entries, en)
 	}
-	sort.Slice(t.Entries, func(i, k int) bool {
-		a, b := t.Entries[i], t.Entries[k]
-		if (a.Kind == "folder") != (b.Kind == "folder") {
-			return a.Kind == "folder"
-		}
-		return a.Name < b.Name
-	})
 	return t, nil
 }
 

@@ -15,6 +15,8 @@ import (
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 )
 
@@ -55,6 +57,18 @@ func (s *Service) Move(ctx context.Context, r MoveRequest) (in.MoveResult, error
 
 func (s *Service) Tree(ctx context.Context, p string) (in.Tree, error) {
 	return s.UseCases().Tree.Handle(ctx, tree.Query{Path: p})
+}
+
+func (s *Service) TreePage(ctx context.Context, p string, offset, limit int) (in.Tree, error) {
+	return s.UseCases().Tree.Handle(ctx, tree.Query{Path: p, Offset: offset, Limit: limit})
+}
+
+func (s *Service) Search(ctx context.Context, q string, offset, limit int) (in.Search, error) {
+	return s.UseCases().Search.Handle(ctx, search.Query{Text: q, Offset: offset, Limit: limit})
+}
+
+func (s *Service) Totals(ctx context.Context) (in.Totals, error) {
+	return s.UseCases().Totals.Handle(ctx, totals.Query{})
 }
 
 func (s *Service) File(ctx context.Context, p string) (in.FileInfo, error) {

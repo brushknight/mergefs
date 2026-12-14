@@ -191,8 +191,10 @@ func (s *Store) Counts(ctx context.Context, dir string) (domain.Counts, error) {
 	w, args := under(dir)
 	err := s.db.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(on_fast), 0),
 		coalesce(sum(on_slow AND NOT slow_stale AND blake3 IS NOT NULL), 0), coalesce(sum(size), 0),
-		coalesce(sum(CASE WHEN on_fast THEN size ELSE 0 END), 0), coalesce(sum(pinned), 0)
-		FROM files WHERE `+w, args...).Scan(&c.Files, &c.OnFast, &c.OnSlow, &c.Bytes, &c.FastBytes, &c.Pinned)
+		coalesce(sum(CASE WHEN on_fast THEN size ELSE 0 END), 0),
+		coalesce(sum(CASE WHEN on_slow AND NOT slow_stale AND blake3 IS NOT NULL THEN size ELSE 0 END), 0),
+		coalesce(sum(pinned), 0)
+		FROM files WHERE `+w, args...).Scan(&c.Files, &c.OnFast, &c.OnSlow, &c.Bytes, &c.FastBytes, &c.SlowBytes, &c.Pinned)
 	return c, err
 }
 

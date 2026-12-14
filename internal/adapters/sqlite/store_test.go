@@ -120,3 +120,26 @@ func TestReopenKeepsSchema(t *testing.T) {
 		t.Fatal("lost on reopen")
 	}
 }
+
+// SlowBytes counts only safe copies that are current and checked.
+func TestCountsSlowBytes(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	for _, f := range []domain.File{
+		{Path: "d/safe", Size: 10, OnSlow: true, Blake3: []byte{1}},
+		{Path: "d/stale", Size: 20, OnFast: true, OnSlow: true, SlowStale: true, Blake3: []byte{1}},
+		{Path: "d/unchecked", Size: 40, OnFast: true, OnSlow: true},
+		{Path: "d/new", Size: 80, OnFast: true},
+	} {
+		if err := s.PutFile(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := s.Counts(ctx, "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SlowBytes != 10 || c.OnSlow != 1 || c.FastBytes != 140 || c.Bytes != 150 {
+		t.Fatalf("%+v", c)
+	}
+}

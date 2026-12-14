@@ -18,6 +18,7 @@ var (
 	ErrNotFolder = errors.New("not a folder")
 	ErrNotFile   = errors.New("not a file")
 	ErrFinished  = errors.New("the job has finished")
+	ErrBadQuery  = errors.New("bad query")
 )
 
 // Drive is one branch's capacity.
@@ -62,14 +63,47 @@ type Counts struct {
 	OnSlow    int64 `json:"on_slow"` // with a current, verified slow copy
 	Bytes     int64 `json:"bytes"`
 	FastBytes int64 `json:"fast_bytes"`
+	SlowBytes int64 `json:"slow_bytes"` // with a current, verified slow copy
 	Pinned    int64 `json:"pinned"`
 }
 
-// Tree is one folder's children.
+// Tree is one page of a folder's children: folders first, then files, by name.
 type Tree struct {
 	Path     string  `json:"path"`
 	FastOnly bool    `json:"fast_only"`
+	Total    int     `json:"total"`  // every child
+	Offset   int     `json:"offset"` // of the first entry here
+	Limit    int     `json:"limit"`
 	Entries  []Entry `json:"entries"`
+}
+
+// SearchItem is one match: a file, or a folder found by its own name.
+type SearchItem struct {
+	Name   string       `json:"name"`
+	Path   string       `json:"path"`
+	Folder string       `json:"folder"` // the parent's path, "" for the top
+	Kind   string       `json:"kind"`   // file or folder
+	Size   int64        `json:"size"`
+	OnFast bool         `json:"on_fast"`
+	OnSlow bool         `json:"on_slow"`
+	State  domain.State `json:"state,omitempty"` // files
+	Pinned bool         `json:"pinned,omitempty"`
+	Counts *Counts      `json:"counts,omitempty"` // folders
+}
+
+// Search is one page of matches: folders first, then files, by path.
+type Search struct {
+	Query  string       `json:"query"`
+	Total  int          `json:"total"`
+	Offset int          `json:"offset"`
+	Limit  int          `json:"limit"`
+	Items  []SearchItem `json:"items"`
+}
+
+// Totals sums up the whole merged folder.
+type Totals struct {
+	Counts
+	Folders int64 `json:"folders"` // folders that hold files
 }
 
 // FileInfo is one file in detail.

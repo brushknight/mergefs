@@ -18,6 +18,8 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 	"github.com/brushknight/mergefs/internal/ports/in/usecases"
 )
@@ -31,6 +33,7 @@ func (s *Service) UseCases() usecases.UseCases {
 		},
 		Queries: usecases.Queries{
 			Drives: Drives{s}, Tree: Tree{s}, FileInfo: FileInfo{s}, Jobs: Jobs{s}, Job: Job{s}, Health: Health{s},
+			Search: Search{s}, Totals: Totals{s},
 		},
 	}
 }
@@ -114,7 +117,21 @@ func (h Drives) Handle(ctx context.Context, _ drives.Query) ([]in.Drive, error) 
 type Tree struct{ s *Service }
 
 func (h Tree) Handle(ctx context.Context, q tree.Query) (in.Tree, error) {
-	return h.s.tree(ctx, q.Path)
+	return h.s.tree(ctx, q.Path, q.Offset, q.Limit)
+}
+
+// Search handles queries/search.
+type Search struct{ s *Service }
+
+func (h Search) Handle(ctx context.Context, q search.Query) (in.Search, error) {
+	return h.s.search(ctx, q.Text, q.Offset, q.Limit)
+}
+
+// Totals handles queries/totals.
+type Totals struct{ s *Service }
+
+func (h Totals) Handle(ctx context.Context, _ totals.Query) (in.Totals, error) {
+	return h.s.totals(ctx)
 }
 
 // FileInfo handles queries/file_info.
