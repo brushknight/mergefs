@@ -91,6 +91,10 @@ func (f *fake) CancelJob(_ context.Context, id int64) error {
 	return nil
 }
 
+type staticToken string
+
+func (s staticToken) Valid(t string) bool { return t == string(s) }
+
 type bearer struct{ tok string }
 
 func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -106,7 +110,7 @@ func connect(t *testing.T, url, tok string) (*sdk.ClientSession, error) {
 
 func setup(t *testing.T) (*fake, *httptest.Server) {
 	f := &fake{}
-	h := httpa.New(f.uc(), events.New(), "tok", slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]http.Handler{"/mcp": mcp.Handler(f.uc(), "test")})
+	h := httpa.New(f.uc(), events.New(), staticToken("tok"), slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]http.Handler{"/mcp": mcp.Handler(f.uc(), "test")})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return f, srv

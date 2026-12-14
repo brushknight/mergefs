@@ -43,6 +43,19 @@ type FileStore interface {
 	Ping(ctx context.Context) error
 }
 
+// SettingsStore keeps the owner's settings (in the index's database).
+type SettingsStore interface {
+	Settings(ctx context.Context) (domain.Settings, error)
+	SaveSettings(ctx context.Context, s domain.Settings) error
+}
+
+// Tokens is the one access token. Source is "env" (set by MERGEFS_TOKEN: only changed there) or "file" (kept in
+// the data folder). Rotate makes a new token, keeps it, and the old one stops working at once.
+type Tokens interface {
+	Source() string
+	Rotate() (string, error)
+}
+
 // JobFilter selects jobs. Zero values select everything; Limit 0 means a default.
 type JobFilter struct {
 	States []domain.JobState

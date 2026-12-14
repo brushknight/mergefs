@@ -355,3 +355,42 @@ func (s *Store) PruneJobs(ctx context.Context, before time.Time) (int, error) {
 	n, err := r.RowsAffected()
 	return int(n), err
 }
+
+// Settings reads the owner's settings; keys never saved are empty.
+func (s *Store) Settings(ctx context.Context) (domain.Settings, error) {
+	var st domain.Settings
+	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM settings`)
+	if err != nil {
+		return st, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return st, err
+		}
+		switch k {
+		case "smb_address":
+			st.SMBAddress = v
+		case "windows_address":
+			st.WindowsAddress = v
+		}
+	}
+	return st, rows.Err()
+}
+
+// SaveSettings writes every setting in one transaction.
+func (s *Store) SaveSettings(ctx context.Context, st domain.Settings) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for k, v := range map[string]string{"smb_address": st.SMBAddress, "windows_address": st.WindowsAddress} {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO settings (key, value) VALUES (?, ?)
+			ON CONFLICT (key) DO UPDATE SET value = excluded.value`, k, v); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

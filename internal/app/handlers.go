@@ -13,12 +13,14 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/commands/pin"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/scan"
+	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/settings"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 	"github.com/brushknight/mergefs/internal/ports/in/usecases"
@@ -30,10 +32,11 @@ func (s *Service) UseCases() usecases.UseCases {
 		Commands: usecases.Commands{
 			MoveToFast: MoveToFast{s}, MoveToSlow: MoveToSlow{s}, Pin: Pin{s}, FastOnly: FastOnly{s},
 			Delete: Delete{s}, Rename: Rename{s}, CancelJob: CancelJob{s}, Scan: Scan{s},
+			SettingsUpdate: SettingsUpdate{s},
 		},
 		Queries: usecases.Queries{
 			Drives: Drives{s}, Tree: Tree{s}, FileInfo: FileInfo{s}, Jobs: Jobs{s}, Job: Job{s}, Health: Health{s},
-			Search: Search{s}, Totals: Totals{s},
+			Search: Search{s}, Totals: Totals{s}, Settings: Settings{s},
 		},
 	}
 }
@@ -104,7 +107,21 @@ type Scan struct{ s *Service }
 
 func (h Scan) Handle(ctx context.Context, _ scan.Command) error { return h.s.requestScan(ctx) }
 
+// SettingsUpdate handles commands/settings_update.
+type SettingsUpdate struct{ s *Service }
+
+func (h SettingsUpdate) Handle(ctx context.Context, c settingsupdate.Command) (in.SettingsUpdated, error) {
+	return h.s.updateSettings(ctx, c)
+}
+
 // Queries.
+
+// Settings handles queries/settings.
+type Settings struct{ s *Service }
+
+func (h Settings) Handle(ctx context.Context, _ settings.Query) (in.Settings, error) {
+	return h.s.settings(ctx)
+}
 
 // Drives handles queries/drives.
 type Drives struct{ s *Service }

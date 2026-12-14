@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -25,6 +23,7 @@ import (
 	"github.com/brushknight/mergefs/internal/adapters/http"
 	"github.com/brushknight/mergefs/internal/adapters/mcp"
 	"github.com/brushknight/mergefs/internal/adapters/sqlite"
+	"github.com/brushknight/mergefs/internal/adapters/token"
 	"github.com/brushknight/mergefs/internal/adapters/watch"
 	"github.com/brushknight/mergefs/internal/app"
 	"github.com/brushknight/mergefs/internal/domain"
@@ -61,28 +60,6 @@ func envFloat(key string, def float64) (float64, error) {
 		return 0, fmt.Errorf("%s: not a number >= 0: %q", key, v)
 	}
 	return f, nil
-}
-
-// token is MERGEFS_TOKEN, else the one kept in the data folder, else a new one written there and printed once.
-func token(dataDir string, log *slog.Logger) (string, error) {
-	if t := strings.TrimSpace(os.Getenv("MERGEFS_TOKEN")); t != "" {
-		return t, nil
-	}
-	p := filepath.Join(dataDir, "token")
-	if b, err := os.ReadFile(p); err == nil && len(strings.TrimSpace(string(b))) > 0 {
-		return strings.TrimSpace(string(b)), nil
-	}
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	t := hex.EncodeToString(buf)
-	if err := os.WriteFile(p, []byte(t+"\n"), 0o600); err != nil {
-		return "", err
-	}
-	log.Info("no MERGEFS_TOKEN set: made one and kept it in " + p + " (shown only this once)")
-	fmt.Fprintf(os.Stderr, "\n    mergefs token: %s\n\n", t)
-	return t, nil
 }
 
 func healthcheck() error {
@@ -136,7 +113,14 @@ func run() error {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		return err
 	}
-	cfg := app.Config{FastPath: fast, SlowPath: slow, Version: version}
+	// the paths as the server names them, for the settings screen (compose passes them in); inside the container
+	// the folders have their own names
+	cfg := app.Config{
+		FastPath:  env("MERGEFS_FAST_HOST", fast),
+		SlowPath:  env("MERGEFS_SLOW_HOST", slow),
+		MediaPath: env("MERGEFS_MEDIA_HOST", env("MERGEFS_MEDIA", "")),
+		Version:   version,
+	}
 	var err error
 	if cfg.Settle, err = envDuration("MERGEFS_SETTLE", 60*time.Second); err != nil {
 		return err
@@ -161,9 +145,13 @@ func run() error {
 		return err
 	}
 
-	tok, err := token(data, log)
+	tok, made, err := token.Open(data, os.Getenv("MERGEFS_TOKEN"))
 	if err != nil {
-		return err
+		return fmt.Errorf("token: %w", err)
+	}
+	if made {
+		log.Info("no MERGEFS_TOKEN set: made one and kept it in the data folder (shown only this once)")
+		fmt.Fprintf(os.Stderr, "\n    mergefs token: %s\n\n", tok.Current())
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -178,7 +166,7 @@ func run() error {
 	broker := events.New()
 	svc := app.New(cfg, app.Ports{
 		Store: store, Branches: branches, Hasher: hash.BLAKE3{}, Clock: clock.System{}, Events: broker,
-		Mount: fsa.Mount{Path: env("MERGEFS_MEDIA", "")},
+		Mount: fsa.Mount{Path: env("MERGEFS_MEDIA", "")}, Settings: store, Tokens: tok,
 	}, log)
 
 	uc := svc.UseCases()

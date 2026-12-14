@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"hash"
 	"io"
 	"log/slog"
@@ -38,6 +39,18 @@ type noEvents struct{}
 
 func (noEvents) Publish(domain.Event) {}
 
+// tokens stands in for the token adapter: each rotation hands out the next name.
+type tokens struct {
+	source string
+	n      int
+}
+
+func (k *tokens) Source() string { return k.source }
+func (k *tokens) Rotate() (string, error) {
+	k.n++
+	return fmt.Sprintf("new-token-%d", k.n), nil
+}
+
 type noMount struct{}
 
 func (noMount) Mounted() (bool, bool) { return false, false }
@@ -53,6 +66,8 @@ type env struct {
 	store      *sqlite.Store
 	svc        *app.Service
 	cfg        app.Config
+	tokens     *tokens
+	slowShown  string // the safe folder's path as settings show it
 }
 
 func newEnv(t *testing.T) *env {
@@ -61,8 +76,10 @@ func newEnv(t *testing.T) *env {
 	e := &env{
 		t: t, ctx: context.Background(),
 		fast: filepath.Join(dir, "fast"), slow: filepath.Join(dir, "slow"), db: filepath.Join(dir, "index.db"),
-		clock: &clock{now: time.Now().Truncate(time.Second)},
-		cfg:   app.Config{Margin: domain.Margin{Bytes: 1}},
+		clock:     &clock{now: time.Now().Truncate(time.Second)},
+		cfg:       app.Config{Margin: domain.Margin{Bytes: 1}, MediaPath: "/srv/media", FastPath: "/srv/fast", SlowPath: "/srv/safe"},
+		tokens:    &tokens{source: "file"},
+		slowShown: "/srv/safe",
 	}
 	for _, d := range []string{e.fast, e.slow} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -87,7 +104,8 @@ func (e *env) open() {
 	}
 	e.t.Cleanup(func() { st.Close() })
 	e.store = st
-	e.svc = app.New(e.cfg, app.Ports{Store: st, Branches: e.wrap, Hasher: b3.BLAKE3{}, Clock: e.clock, Events: noEvents{}, Mount: noMount{}},
+	e.svc = app.New(e.cfg, app.Ports{Store: st, Branches: e.wrap, Hasher: b3.BLAKE3{}, Clock: e.clock, Events: noEvents{}, Mount: noMount{},
+		Settings: st, Tokens: e.tokens},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 

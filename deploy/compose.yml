@@ -36,6 +36,10 @@ services:
     environment:
       MERGEFS_TOKEN: ${MERGEFS_TOKEN:-} # empty: made on the first start, kept in the data volume, printed once
       MERGEFS_MEDIA: /host/${MEDIA_NAME:-media} # checked by /healthz
+      # the same folders as the server names them, shown in Settings (inside the container they have other names)
+      MERGEFS_FAST_HOST: ${FAST}
+      MERGEFS_SLOW_HOST: ${SLOW}
+      MERGEFS_MEDIA_HOST: ${MEDIA_PARENT}/${MEDIA_NAME:-media}
       # optional tuning; empty takes the default
       MERGEFS_SETTLE: ${MERGEFS_SETTLE:-}                           # 60s: a new file is copied once quiet this long
       MERGEFS_RECENT: ${MERGEFS_RECENT:-}                           # 10m: "to slow" skips files changed this recently

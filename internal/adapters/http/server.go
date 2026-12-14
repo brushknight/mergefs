@@ -3,7 +3,6 @@
 package http
 
 import (
-	"crypto/subtle"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -24,12 +23,14 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/commands/pin"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
 	scancmd "github.com/brushknight/mergefs/internal/ports/in/commands/scan"
+	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/settings"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 	"github.com/brushknight/mergefs/internal/ports/in/usecases"
@@ -38,18 +39,24 @@ import (
 //go:embed all:dist
 var dist embed.FS
 
+// Tokens checks the bearer token. It is asked on every request, so a rotated token works at once and the old one
+// stops at once.
+type Tokens interface {
+	Valid(token string) bool
+}
+
 // Server serves the API and the web app.
 type Server struct {
 	uc     usecases.UseCases
 	events in.Events
-	token  string
+	tokens Tokens
 	log    *slog.Logger
 	mux    *http.ServeMux
 }
 
 // New builds the handler. extra mounts more handlers behind the token (the MCP endpoint at /mcp).
-func New(uc usecases.UseCases, events in.Events, token string, log *slog.Logger, extra map[string]http.Handler) *Server {
-	s := &Server{uc: uc, events: events, token: token, log: log, mux: http.NewServeMux()}
+func New(uc usecases.UseCases, events in.Events, tokens Tokens, log *slog.Logger, extra map[string]http.Handler) *Server {
+	s := &Server{uc: uc, events: events, tokens: tokens, log: log, mux: http.NewServeMux()}
 	auth := s.auth
 	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.mux.Handle("GET /api/v1/drives", auth(s.drives))
@@ -67,6 +74,8 @@ func New(uc usecases.UseCases, events in.Events, token string, log *slog.Logger,
 	s.mux.Handle("DELETE /api/v1/jobs/{id}", auth(s.cancelJob))
 	s.mux.Handle("GET /api/v1/events", auth(s.stream))
 	s.mux.Handle("POST /api/v1/scan", auth(s.scan))
+	s.mux.Handle("GET /api/v1/settings", auth(s.getSettings))
+	s.mux.Handle("PUT /api/v1/settings", auth(s.putSettings))
 	s.mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "no such call")
 	}))
@@ -83,10 +92,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) authHandler(next http.Handler) http.Handler {
-	want := []byte("Bearer " + s.token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := []byte(r.Header.Get("Authorization"))
-		if s.token == "" || subtle.ConstantTimeCompare(got, want) != 1 {
+		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || !s.tokens.Valid(got) {
 			w.Header().Set("WWW-Authenticate", `Bearer realm="mergefs"`)
 			writeErr(w, http.StatusUnauthorized, "missing or wrong token")
 			return
@@ -113,12 +121,12 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	code := 0
 	switch {
 	case errors.Is(err, in.ErrBadPath), errors.Is(err, in.ErrBadMove), errors.Is(err, in.ErrConfirm), errors.Is(err, in.ErrBadQuery),
-		errors.Is(err, in.ErrNotFolder), errors.Is(err, in.ErrNotFile):
+		errors.Is(err, in.ErrNotFolder), errors.Is(err, in.ErrNotFile), errors.Is(err, domain.ErrBadSetting):
 		code = http.StatusBadRequest
 	case errors.Is(err, in.ErrNotFound):
 		code = http.StatusNotFound
 	case errors.Is(err, in.ErrBusy), errors.Is(err, in.ErrConflict), errors.Is(err, in.ErrFinished),
-		errors.Is(err, domain.ErrNoRoom):
+		errors.Is(err, domain.ErrNoRoom), errors.Is(err, in.ErrTokenFromEnv):
 		code = http.StatusConflict
 	}
 	if code == 0 {
@@ -372,6 +380,31 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"cancelled": id})
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
+	st, err := s.uc.Settings.Handle(r.Context(), settings.Query{})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// putSettings saves addresses and, with rotate_token, answers the new token once. The old one stops working
+// with this answer.
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
+	var c settingsupdate.Command
+	if !decode(w, r, &c) {
+		return
+	}
+	res, err := s.uc.SettingsUpdate.Handle(r.Context(), c)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) scan(w http.ResponseWriter, r *http.Request) {

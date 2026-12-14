@@ -11,26 +11,29 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/commands/pin"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/scan"
+	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/settings"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 )
 
 // Commands change something.
 type Commands struct {
-	MoveToFast movetofast.Handler
-	MoveToSlow movetoslow.Handler
-	Pin        pin.Handler
-	FastOnly   fastonly.Handler
-	Delete     remove.Handler
-	Rename     rename.Handler
-	CancelJob  canceljob.Handler
-	Scan       scan.Handler
+	MoveToFast     movetofast.Handler
+	MoveToSlow     movetoslow.Handler
+	Pin            pin.Handler
+	FastOnly       fastonly.Handler
+	Delete         remove.Handler
+	Rename         rename.Handler
+	CancelJob      canceljob.Handler
+	Scan           scan.Handler
+	SettingsUpdate settingsupdate.Handler
 }
 
 // Queries only read.
@@ -43,6 +46,7 @@ type Queries struct {
 	Health   health.Handler
 	Search   search.Handler
 	Totals   totals.Handler
+	Settings settings.Handler
 }
 
 // UseCases is every handler.

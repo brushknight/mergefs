@@ -12,10 +12,12 @@ import (
 	movetoslow "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_slow"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/pin"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
+	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/settings"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 )
@@ -69,6 +71,14 @@ func (s *Service) Search(ctx context.Context, q string, offset, limit int) (in.S
 
 func (s *Service) Totals(ctx context.Context) (in.Totals, error) {
 	return s.UseCases().Totals.Handle(ctx, totals.Query{})
+}
+
+func (s *Service) Settings(ctx context.Context) (in.Settings, error) {
+	return s.UseCases().Settings.Handle(ctx, settings.Query{})
+}
+
+func (s *Service) UpdateSettings(ctx context.Context, smb, windows *string, rotate bool) (in.SettingsUpdated, error) {
+	return s.UseCases().SettingsUpdate.Handle(ctx, settingsupdate.Command{SMBAddress: smb, WindowsAddress: windows, RotateToken: rotate})
 }
 
 func (s *Service) File(ctx context.Context, p string) (in.FileInfo, error) {

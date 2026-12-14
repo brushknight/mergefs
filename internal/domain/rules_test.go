@@ -174,3 +174,46 @@ func TestSearchText(t *testing.T) {
 		t.Fatal("match")
 	}
 }
+
+func TestSettingsCheck(t *testing.T) {
+	good := []Settings{
+		{},
+		{SMBAddress: "smb://nas.example/media"},
+		{SMBAddress: "smb://nas.example/media/shoots", WindowsAddress: `\\nas.example\media`},
+		{SMBAddress: "SMB://Nas/Media%20Share"},
+	}
+	for _, s := range good {
+		if err := s.Check(); err != nil {
+			t.Errorf("%+v: %v", s, err)
+		}
+	}
+	bad := []Settings{
+		{SMBAddress: "nas.example/media"},
+		{SMBAddress: "smb://nas.example"},
+		{SMBAddress: "smb:///media"},
+		{SMBAddress: "smb://nas/media\n"},
+		{WindowsAddress: `\\nas`},
+		{WindowsAddress: `//nas/media`},
+		{WindowsAddress: `\\nas\media/x`},
+	}
+	for _, s := range bad {
+		if err := s.Check(); !errors.Is(err, ErrBadSetting) {
+			t.Errorf("%+v: %v", s, err)
+		}
+	}
+}
+
+func TestWindowsAddress(t *testing.T) {
+	for smb, want := range map[string]string{
+		"smb://nas.example/media":       `\\nas.example\media`,
+		"smb://nas/media/2026/shoots/":  `\\nas\media\2026\shoots`,
+		"smb://nas/Media%20Share/a%2Bb": `\\nas\Media Share\a+b`,
+		"smb://user@nas/media":          `\\nas\media`,
+		"not an address":                "",
+		"":                              "",
+	} {
+		if got := WindowsAddress(smb); got != want {
+			t.Errorf("%q: %q, want %q", smb, got, want)
+		}
+	}
+}

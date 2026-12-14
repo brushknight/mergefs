@@ -19,6 +19,8 @@ var (
 	ErrNotFile   = errors.New("not a file")
 	ErrFinished  = errors.New("the job has finished")
 	ErrBadQuery  = errors.New("bad query")
+
+	ErrTokenFromEnv = errors.New("the token is set by MERGEFS_TOKEN on the server: change it there")
 )
 
 // Drive is one branch's capacity.
@@ -133,6 +135,35 @@ type Skipped struct {
 type MoveResult struct {
 	Jobs    []int64   `json:"jobs"`
 	Skipped []Skipped `json:"skipped"`
+}
+
+// Settings is what the settings screen shows.
+type Settings struct {
+	MergedFolder     MergedFolder  `json:"merged_folder"`
+	Storages         []StoragePath `json:"storages"`     // fast, then slow: read only, set on the server
+	TokenSource      string        `json:"token_source"` // env (MERGEFS_TOKEN) or file (can be rotated here)
+	ScanEverySeconds int64         `json:"scan_every_seconds"`
+}
+
+// MergedFolder is where clients find the merged folder.
+type MergedFolder struct {
+	ServerPath     string `json:"server_path"`
+	Mounted        string `json:"mounted"` // mounted, not mounted, not checked
+	SMBAddress     string `json:"smb_address"`
+	WindowsAddress string `json:"windows_address"`
+	WindowsFromSMB bool   `json:"windows_from_smb"` // worked out from the SMB address, not saved
+}
+
+// StoragePath is one storage's folder on the server.
+type StoragePath struct {
+	Name string `json:"name"` // fast or slow
+	Path string `json:"path"`
+}
+
+// SettingsUpdated is the settings after a change, and the new token when it was rotated (shown once).
+type SettingsUpdated struct {
+	Settings Settings `json:"settings"`
+	Token    string   `json:"token,omitempty"`
 }
 
 // Health is the service's own check.

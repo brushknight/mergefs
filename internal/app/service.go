@@ -21,8 +21,9 @@ type Config struct {
 	RenameWindow time.Duration // a fast copy that vanished is matched to a new name for this long (10 min)
 	KeepJobs     time.Duration // finished jobs are kept this long (7 days)
 	Margin       domain.Margin // free space a move to fast leaves (the binary's default: 5 % or 50 GB, the smaller)
-	FastPath     string        // shown in GET /drives
+	FastPath     string        // the storage folders and the merged folder as the server names them (shown only)
 	SlowPath     string
+	MediaPath    string
 	Version      string
 }
 
@@ -52,19 +53,25 @@ type Ports struct {
 	Clock    out.Clock
 	Events   out.Events
 	Mount    out.Mount
+	Settings out.SettingsStore
+	Tokens   out.Tokens
 }
 
 // Service holds what every use case shares: the ports, the index lock, the running job and the queue. Its
 // handlers (UseCases) are the use cases; it also implements in.Changes for the watcher.
 type Service struct {
-	cfg   Config
-	store out.FileStore
-	br    out.Branches
-	hash  out.Hasher
-	clock out.Clock
-	ev    out.Events
-	mount out.Mount
-	log   *slog.Logger
+	cfg    Config
+	store  out.FileStore
+	br     out.Branches
+	hash   out.Hasher
+	clock  out.Clock
+	ev     out.Events
+	mount  out.Mount
+	saved  out.SettingsStore
+	tokens out.Tokens
+	log    *slog.Logger
+
+	settingsMu sync.Mutex // one settings change at a time
 
 	wake   chan struct{} // the runner: a job was queued
 	scanCh chan struct{} // the scan loop: scan now
@@ -99,7 +106,7 @@ var _ in.Changes = (*Service)(nil)
 func New(cfg Config, p Ports, log *slog.Logger) *Service {
 	cfg.defaults()
 	return &Service{
-		cfg: cfg, store: p.Store, br: p.Branches, hash: p.Hasher, clock: p.Clock, ev: p.Events, mount: p.Mount,
+		cfg: cfg, store: p.Store, br: p.Branches, hash: p.Hasher, clock: p.Clock, ev: p.Events, mount: p.Mount, saved: p.Settings, tokens: p.Tokens,
 		log:     log,
 		wake:    make(chan struct{}, 1),
 		scanCh:  make(chan struct{}, 1),

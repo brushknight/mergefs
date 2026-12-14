@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,12 +25,14 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/commands/pin"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
 	scancmd "github.com/brushknight/mergefs/internal/ports/in/commands/scan"
+	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/search"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/settings"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/totals"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
 	"github.com/brushknight/mergefs/internal/ports/in/usecases"
@@ -114,6 +117,20 @@ func (f *fake) uc() usecases.UseCases {
 			CancelJob: canceljob.HandlerFunc(func(ctx context.Context, c canceljob.Command) error {
 				return f.CancelJob(ctx, c.ID)
 			}),
+			SettingsUpdate: settingsupdate.HandlerFunc(func(_ context.Context, c settingsupdate.Command) (in.SettingsUpdated, error) {
+				if err := f.call("settings"); err != nil {
+					return in.SettingsUpdated{}, err
+				}
+				res := in.SettingsUpdated{}
+				if c.SMBAddress != nil {
+					res.Settings.MergedFolder.SMBAddress = *c.SMBAddress
+				}
+				if c.RotateToken {
+					res.Token = "rotated"
+					keys.set("rotated")
+				}
+				return res, nil
+			}),
 			Scan: scancmd.HandlerFunc(func(ctx context.Context, _ scancmd.Command) error { return f.Scan(ctx) }),
 		},
 		Queries: usecases.Queries{
@@ -123,6 +140,9 @@ func (f *fake) uc() usecases.UseCases {
 					return in.Tree{Path: q.Path, Offset: q.Offset, Limit: q.Limit}, f.call(fmt.Sprintf("tree %s %d %d", q.Path, q.Offset, q.Limit))
 				}
 				return f.Tree(ctx, q.Path)
+			}),
+			Settings: settings.HandlerFunc(func(context.Context, settings.Query) (in.Settings, error) {
+				return in.Settings{TokenSource: "file", Storages: []in.StoragePath{{Name: "fast", Path: "/srv/fast"}}}, f.call("get settings")
 			}),
 			Search: search.HandlerFunc(func(_ context.Context, q search.Query) (in.Search, error) {
 				return in.Search{Query: q.Text, Total: 1, Items: []in.SearchItem{}}, f.call(fmt.Sprintf("search %s %d %d", q.Text, q.Offset, q.Limit))
@@ -140,6 +160,17 @@ func (f *fake) uc() usecases.UseCases {
 	}
 }
 
+// tokens is a token the tests can rotate.
+type tokens struct {
+	mu  sync.Mutex
+	cur string
+}
+
+func (k *tokens) Valid(t string) bool { k.mu.Lock(); defer k.mu.Unlock(); return t != "" && t == k.cur }
+func (k *tokens) set(t string)        { k.mu.Lock(); k.cur = t; k.mu.Unlock() }
+
+var keys = &tokens{cur: tok}
+
 type feed struct{ ch chan domain.Event }
 
 func (e feed) Subscribe() (<-chan domain.Event, func()) { return e.ch, func() {} }
@@ -150,7 +181,8 @@ func setup() (*fake, feed, *httptest.Server) {
 	f := &fake{health: in.Health{OK: true, DB: true, Media: "mounted"}}
 	ev := feed{ch: make(chan domain.Event, 4)}
 	mcp := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(299) })
-	s := New(f.uc(), ev, tok, slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]http.Handler{"/mcp": mcp})
+	keys.set(tok)
+	s := New(f.uc(), ev, keys, slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]http.Handler{"/mcp": mcp})
 	return f, ev, httptest.NewServer(s)
 }
 
@@ -360,4 +392,42 @@ func TestBrowseCalls(t *testing.T) {
 	if got := strings.Join(f.calls, "|"); got != want {
 		t.Fatalf("calls %s", got)
 	}
+}
+
+func TestSettingsCalls(t *testing.T) {
+	f, _, srv := setup()
+	defer srv.Close()
+	if code, m := do(t, srv, "GET", "/api/v1/settings", "", true); code != 200 || m["token_source"] != "file" {
+		t.Fatalf("get %d %v", code, m)
+	}
+	if code, m := do(t, srv, "PUT", "/api/v1/settings", `{"smb_address":"smb://nas/media"}`, true); code != 200 || m["token"] != nil {
+		t.Fatalf("put %d %v", code, m)
+	}
+	if code, _ := do(t, srv, "PUT", "/api/v1/settings", `{"smb":"x"}`, true); code != 400 {
+		t.Fatalf("unknown field %d", code)
+	}
+	f.err = domain.ErrBadSetting
+	if code, _ := do(t, srv, "PUT", "/api/v1/settings", `{"smb_address":"x"}`, true); code != 400 {
+		t.Fatalf("bad setting %d", code)
+	}
+	f.err = in.ErrTokenFromEnv
+	if code, _ := do(t, srv, "PUT", "/api/v1/settings", `{"rotate_token":true}`, true); code != 409 {
+		t.Fatalf("env token %d", code)
+	}
+	f.err = nil
+	code, m := do(t, srv, "PUT", "/api/v1/settings", `{"rotate_token":true}`, true)
+	if code != 200 || m["token"] != "rotated" {
+		t.Fatalf("rotate %d %v", code, m)
+	}
+	// the old token stops at once; the new one works
+	if code, _ := do(t, srv, "GET", "/api/v1/settings", "", true); code != 401 {
+		t.Fatalf("old token %d", code)
+	}
+	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/settings", nil)
+	req.Header.Set("Authorization", "Bearer rotated")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("new token %v %v", err, res.StatusCode)
+	}
+	res.Body.Close()
 }
