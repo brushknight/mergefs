@@ -181,10 +181,11 @@ func run() error {
 		Mount: fsa.Mount{Path: env("MERGEFS_MEDIA", "")},
 	}, log)
 
-	extra := map[string]nethttp.Handler{"/mcp": mcp.Handler(svc, version)}
+	uc := svc.UseCases()
+	extra := map[string]nethttp.Handler{"/mcp": mcp.Handler(uc, version)}
 	srv := &nethttp.Server{
 		Addr:              env("MERGEFS_ADDR", ":8080"),
-		Handler:           http.New(svc, broker, tok, log, extra),
+		Handler:           http.New(uc, broker, tok, log, extra),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errs := make(chan error, 2)

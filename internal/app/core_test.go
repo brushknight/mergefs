@@ -6,10 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/brushknight/mergefs/internal/app"
 	"github.com/brushknight/mergefs/internal/domain"
 	"github.com/brushknight/mergefs/internal/ports/in"
 	"github.com/brushknight/mergefs/internal/ports/out"
@@ -78,7 +80,7 @@ func TestWatcherTouchProtectsOnceSettled(t *testing.T) {
 func TestToSlowAndBack(t *testing.T) {
 	e := newEnv(t)
 	e.protected("p/clip.mov", "frames")
-	res, err := e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"p"}, To: domain.Slow})
+	res, err := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"p"}, To: domain.Slow})
 	if err != nil || len(res.Jobs) != 1 {
 		t.Fatalf("move: %+v %v", res, err)
 	}
@@ -96,7 +98,7 @@ func TestToSlowAndBack(t *testing.T) {
 		t.Fatalf("state %s", f.State())
 	}
 
-	res, err = e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"p/clip.mov"}, To: domain.Fast})
+	res, err = e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"p/clip.mov"}, To: domain.Fast})
 	if err != nil || len(res.Jobs) != 1 {
 		t.Fatalf("move back: %+v %v", res, err)
 	}
@@ -117,7 +119,7 @@ func TestToSlowAndBack(t *testing.T) {
 func TestToSlowOfANewFileCopiesFirst(t *testing.T) {
 	e := newEnv(t)
 	e.write(domain.Fast, "n.mov", "new", time.Hour)
-	res, err := e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"n.mov"}, To: domain.Slow})
+	res, err := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"n.mov"}, To: domain.Slow})
 	if err != nil || len(res.Jobs) != 1 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -135,11 +137,11 @@ func TestToSlowRefusesRecentChangesUnlessForced(t *testing.T) {
 	e.write(domain.Fast, "r.mov", "x", 2*time.Minute)
 	e.scan()
 	e.svc.Drain(e.ctx)
-	res, err := e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"r.mov"}, To: domain.Slow})
+	res, err := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"r.mov"}, To: domain.Slow})
 	if err != nil || len(res.Jobs) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Reason, "changed recently") {
 		t.Fatalf("%+v %v", res, err)
 	}
-	res, _ = e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"r.mov"}, To: domain.Slow, Force: true})
+	res, _ = e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"r.mov"}, To: domain.Slow, Force: true})
 	if len(res.Jobs) != 1 {
 		t.Fatalf("forced: %+v", res)
 	}
@@ -155,7 +157,7 @@ func TestPinnedStaysOnFast(t *testing.T) {
 	if _, err := e.svc.SetPinned(e.ctx, "k/keep.mov", true); err != nil {
 		t.Fatal(err)
 	}
-	res, _ := e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"k"}, To: domain.Slow, Force: true})
+	res, _ := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"k"}, To: domain.Slow, Force: true})
 	if len(res.Jobs) != 0 || len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0].Reason, "pinned") {
 		t.Fatalf("%+v", res)
 	}
@@ -170,7 +172,7 @@ func TestPinnedStaysOnFast(t *testing.T) {
 	}
 	// pinning a stored file brings it back
 	e.protected("s.mov", "s")
-	e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"s.mov"}, To: domain.Slow})
+	e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"s.mov"}, To: domain.Slow})
 	e.svc.Drain(e.ctx)
 	res, err := e.svc.SetPinned(e.ctx, "s.mov", true)
 	if err != nil || len(res.Jobs) != 1 {
@@ -195,7 +197,7 @@ func TestFastOnlyFolder(t *testing.T) {
 	if n := e.svc.Drain(e.ctx); n != 0 || e.has(domain.Slow, "renders/cut/v1.mov") {
 		t.Fatal("a file in a fast-only folder was copied to slow")
 	}
-	res, _ := e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"renders"}, To: domain.Slow, Force: true})
+	res, _ := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"renders"}, To: domain.Slow, Force: true})
 	if len(res.Jobs) != 0 || len(res.Skipped) != 1 {
 		t.Fatalf("%+v", res)
 	}
@@ -220,7 +222,7 @@ func TestEditAfterProtect(t *testing.T) {
 	e.write(domain.Fast, "e.drp", "version 2, longer", 30*time.Minute)
 
 	// no scan in between: the move itself sees the change
-	res, _ := e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"e.drp"}, To: domain.Slow})
+	res, _ := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"e.drp"}, To: domain.Slow})
 	if len(res.Jobs) != 1 {
 		t.Fatalf("%+v", res)
 	}
@@ -241,7 +243,7 @@ func TestEditAfterProtect(t *testing.T) {
 	if got, _ := e.read(domain.Slow, "e.drp"); got != "version 2, longer" {
 		t.Fatalf("slow copy %q", got)
 	}
-	res, _ = e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"e.drp"}, To: domain.Slow})
+	res, _ = e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"e.drp"}, To: domain.Slow})
 	e.svc.Drain(e.ctx)
 	if e.has(domain.Fast, "e.drp") {
 		t.Fatal("not moved after the new version was protected")
@@ -271,7 +273,7 @@ func TestWriteDuringToSlowKeepsFastCopy(t *testing.T) {
 	e.protected("w.mov", "before")
 	e.wrap = &changeOnHash{Branches: e.br, e: e, path: "w.mov"}
 	e.open()
-	res, _ := e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"w.mov"}, To: domain.Slow})
+	res, _ := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"w.mov"}, To: domain.Slow})
 	e.svc.Drain(e.ctx)
 	if j := e.job(res.Jobs[0]); j.State != domain.JobFailed {
 		t.Fatalf("job %+v", j)
@@ -292,7 +294,7 @@ func TestOpenFileDuringToSlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
-	e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"o.mov"}, To: domain.Slow})
+	e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"o.mov"}, To: domain.Slow})
 	e.svc.Drain(e.ctx)
 	if e.has(domain.Fast, "o.mov") {
 		t.Fatal("not moved")
@@ -321,7 +323,7 @@ func TestHashMismatchKeepsBoth(t *testing.T) {
 	e := newEnv(t)
 	e.protected("m.mov", "good bytes")
 	e.corrupt(domain.Slow, "m.mov")
-	res, _ := e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"m.mov"}, To: domain.Slow})
+	res, _ := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"m.mov"}, To: domain.Slow})
 	e.svc.Drain(e.ctx)
 	j := e.job(res.Jobs[0])
 	if j.State != domain.JobFailed || !strings.Contains(j.Error, "hash mismatch") {
@@ -334,10 +336,10 @@ func TestHashMismatchKeepsBoth(t *testing.T) {
 	// a stored file whose slow copy rotted is not brought back as if it were fine
 	e2 := newEnv(t)
 	e2.protected("s.mov", "good bytes")
-	e2.svc.Move(e2.ctx, in.MoveRequest{Paths: []string{"s.mov"}, To: domain.Slow})
+	e2.svc.Move(e2.ctx, app.MoveRequest{Paths: []string{"s.mov"}, To: domain.Slow})
 	e2.svc.Drain(e2.ctx)
 	e2.corrupt(domain.Slow, "s.mov")
-	res, _ = e2.svc.Move(e2.ctx, in.MoveRequest{Paths: []string{"s.mov"}, To: domain.Fast})
+	res, _ = e2.svc.Move(e2.ctx, app.MoveRequest{Paths: []string{"s.mov"}, To: domain.Fast})
 	e2.svc.Drain(e2.ctx)
 	j = e2.job(res.Jobs[0])
 	if j.State != domain.JobFailed || !strings.Contains(j.Error, "expected hash") {
@@ -469,7 +471,7 @@ func TestRebuildIndex(t *testing.T) {
 	e.protected("same.mov", "same")
 	e.protected("diff.mov", "old")
 	e.protected("stored.mov", "stored")
-	e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"stored.mov"}, To: domain.Slow})
+	e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"stored.mov"}, To: domain.Slow})
 	e.svc.Drain(e.ctx)
 	e.write(domain.Fast, "diff.mov", "new and different", time.Hour)
 
@@ -504,11 +506,11 @@ func TestRoomCheckRefusesWholeMove(t *testing.T) {
 	e := newEnv(t)
 	e.protected("r1.mov", "1")
 	e.protected("r2.mov", "2")
-	e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{""}, To: domain.Slow})
+	e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{""}, To: domain.Slow})
 	e.svc.Drain(e.ctx)
 	e.cfg.Margin = domain.Margin{Percent: 100}
 	e.open()
-	res, err := e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{""}, To: domain.Fast})
+	res, err := e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{""}, To: domain.Fast})
 	if !errors.Is(err, domain.ErrNoRoom) || len(res.Jobs) != 0 {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -568,7 +570,7 @@ func TestTreeAndCounts(t *testing.T) {
 	e.protected("f/1.mov", "1")
 	e.protected("f/2.mov", "22")
 	e.protected("f/sub/3.mov", "333")
-	e.svc.Move(e.ctx, in.MoveRequest{Paths: []string{"f/2.mov"}, To: domain.Slow})
+	e.svc.Move(e.ctx, app.MoveRequest{Paths: []string{"f/2.mov"}, To: domain.Slow})
 	e.svc.Drain(e.ctx)
 	e.write(domain.Fast, "f/new.mov", "n", time.Second) // not indexed yet
 	os.Symlink("1.mov", filepath.Join(e.fast, "f/link"))
@@ -681,5 +683,18 @@ func TestKeptNameWhenTheOldPathIsTaken(t *testing.T) {
 	e.svc.Drain(e.ctx)
 	if got, _ := e.read(domain.Slow, "d/old (kept 1).mov"); got != "original" {
 		t.Fatalf("kept copy %q", got)
+	}
+}
+
+// Every handler in the bundle is set: an adapter never meets a nil use case.
+func TestEveryUseCaseHasAHandler(t *testing.T) {
+	e := newEnv(t)
+	uc := e.svc.UseCases()
+	for _, part := range []reflect.Value{reflect.ValueOf(uc.Commands), reflect.ValueOf(uc.Queries)} {
+		for i := 0; i < part.NumField(); i++ {
+			if part.Field(i).IsNil() {
+				t.Errorf("%s has no handler", part.Type().Field(i).Name)
+			}
+		}
 	}
 }

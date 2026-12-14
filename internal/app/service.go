@@ -54,7 +54,8 @@ type Ports struct {
 	Mount    out.Mount
 }
 
-// Service implements in.Storage and in.Changes.
+// Service holds what every use case shares: the ports, the index lock, the running job and the queue. Its
+// handlers (UseCases) are the use cases; it also implements in.Changes for the watcher.
 type Service struct {
 	cfg   Config
 	store out.FileStore
@@ -92,10 +93,7 @@ type lostCopy struct {
 	at  time.Time
 }
 
-var (
-	_ in.Storage = (*Service)(nil)
-	_ in.Changes = (*Service)(nil)
-)
+var _ in.Changes = (*Service)(nil)
 
 // New builds the service. Run starts it.
 func New(cfg Config, p Ports, log *slog.Logger) *Service {
@@ -174,8 +172,8 @@ func (s *Service) scanLogged(ctx context.Context) {
 	}
 }
 
-// Scan asks for a full scan now; it runs in the background.
-func (s *Service) Scan(context.Context) error {
+// scan asks for a full scan now; it runs in the background.
+func (s *Service) requestScan(context.Context) error {
 	select {
 	case s.scanCh <- struct{}{}:
 	default:

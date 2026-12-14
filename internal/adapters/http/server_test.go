@@ -15,6 +15,21 @@ import (
 
 	"github.com/brushknight/mergefs/internal/domain"
 	"github.com/brushknight/mergefs/internal/ports/in"
+	canceljob "github.com/brushknight/mergefs/internal/ports/in/commands/cancel_job"
+	remove "github.com/brushknight/mergefs/internal/ports/in/commands/delete"
+	fastonly "github.com/brushknight/mergefs/internal/ports/in/commands/fast_only"
+	movetofast "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_fast"
+	movetoslow "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_slow"
+	"github.com/brushknight/mergefs/internal/ports/in/commands/pin"
+	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
+	scancmd "github.com/brushknight/mergefs/internal/ports/in/commands/scan"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
+	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
+	"github.com/brushknight/mergefs/internal/ports/in/usecases"
 )
 
 // fake records calls and answers what a test sets.
@@ -22,7 +37,7 @@ type fake struct {
 	calls   []string
 	err     error
 	health  in.Health
-	moveReq in.MoveRequest
+	moveReq moveRequest
 }
 
 func (f *fake) call(s string) error { f.calls = append(f.calls, s); return f.err }
@@ -36,7 +51,14 @@ func (f *fake) Tree(_ context.Context, p string) (in.Tree, error) {
 func (f *fake) File(_ context.Context, p string) (in.FileInfo, error) {
 	return in.FileInfo{Path: p, State: domain.StateReady}, f.call("file " + p)
 }
-func (f *fake) Move(_ context.Context, r in.MoveRequest) (in.MoveResult, error) {
+
+type moveRequest struct {
+	Paths []string
+	To    domain.Location
+	Force bool
+}
+
+func (f *fake) Move(_ context.Context, r moveRequest) (in.MoveResult, error) {
 	f.moveReq = r
 	return in.MoveResult{Jobs: []int64{7}, Skipped: []in.Skipped{}}, f.call("move")
 }
@@ -64,6 +86,46 @@ func (f *fake) SetFastOnly(_ context.Context, p string, on bool) error {
 func (f *fake) Scan(context.Context) error       { return f.call("scan") }
 func (f *fake) Health(context.Context) in.Health { return f.health }
 
+// uc puts the fake behind the handler bundle, as app does with the service.
+func (f *fake) uc() usecases.UseCases {
+	return usecases.UseCases{
+		Commands: usecases.Commands{
+			MoveToFast: movetofast.HandlerFunc(func(ctx context.Context, c movetofast.Command) (in.MoveResult, error) {
+				return f.Move(ctx, moveRequest{Paths: c.Paths, To: domain.Fast})
+			}),
+			MoveToSlow: movetoslow.HandlerFunc(func(ctx context.Context, c movetoslow.Command) (in.MoveResult, error) {
+				return f.Move(ctx, moveRequest{Paths: c.Paths, To: domain.Slow, Force: c.Force})
+			}),
+			Pin: pin.HandlerFunc(func(ctx context.Context, c pin.Command) (in.MoveResult, error) {
+				return f.SetPinned(ctx, c.Path, c.Pinned)
+			}),
+			FastOnly: fastonly.HandlerFunc(func(ctx context.Context, c fastonly.Command) error {
+				return f.SetFastOnly(ctx, c.Path, c.FastOnly)
+			}),
+			Delete: remove.HandlerFunc(func(ctx context.Context, c remove.Command) error {
+				return f.Delete(ctx, c.Path, c.Confirm)
+			}),
+			Rename: rename.HandlerFunc(func(ctx context.Context, c rename.Command) error {
+				return f.Rename(ctx, c.From, c.To)
+			}),
+			CancelJob: canceljob.HandlerFunc(func(ctx context.Context, c canceljob.Command) error {
+				return f.CancelJob(ctx, c.ID)
+			}),
+			Scan: scancmd.HandlerFunc(func(ctx context.Context, _ scancmd.Command) error { return f.Scan(ctx) }),
+		},
+		Queries: usecases.Queries{
+			Drives:   drives.HandlerFunc(func(ctx context.Context, _ drives.Query) ([]in.Drive, error) { return f.Drives(ctx) }),
+			Tree:     tree.HandlerFunc(func(ctx context.Context, q tree.Query) (in.Tree, error) { return f.Tree(ctx, q.Path) }),
+			FileInfo: fileinfo.HandlerFunc(func(ctx context.Context, q fileinfo.Query) (in.FileInfo, error) { return f.File(ctx, q.Path) }),
+			Jobs: jobs.HandlerFunc(func(ctx context.Context, q jobs.Query) ([]domain.Job, error) {
+				return f.Jobs(ctx, q.States, q.Limit)
+			}),
+			Job:    job.HandlerFunc(func(ctx context.Context, q job.Query) (domain.Job, error) { return f.Job(ctx, q.ID) }),
+			Health: health.HandlerFunc(func(ctx context.Context, _ health.Query) (in.Health, error) { return f.Health(ctx), nil }),
+		},
+	}
+}
+
 type feed struct{ ch chan domain.Event }
 
 func (e feed) Subscribe() (<-chan domain.Event, func()) { return e.ch, func() {} }
@@ -74,7 +136,7 @@ func setup() (*fake, feed, *httptest.Server) {
 	f := &fake{health: in.Health{OK: true, DB: true, Media: "mounted"}}
 	ev := feed{ch: make(chan domain.Event, 4)}
 	mcp := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(299) })
-	s := New(f, ev, tok, slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]http.Handler{"/mcp": mcp})
+	s := New(f.uc(), ev, tok, slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]http.Handler{"/mcp": mcp})
 	return f, ev, httptest.NewServer(s)
 }
 

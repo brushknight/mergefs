@@ -16,6 +16,21 @@ import (
 
 	"github.com/brushknight/mergefs/internal/domain"
 	"github.com/brushknight/mergefs/internal/ports/in"
+	canceljob "github.com/brushknight/mergefs/internal/ports/in/commands/cancel_job"
+	remove "github.com/brushknight/mergefs/internal/ports/in/commands/delete"
+	fastonly "github.com/brushknight/mergefs/internal/ports/in/commands/fast_only"
+	movetofast "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_fast"
+	movetoslow "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_slow"
+	"github.com/brushknight/mergefs/internal/ports/in/commands/pin"
+	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
+	scancmd "github.com/brushknight/mergefs/internal/ports/in/commands/scan"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
+	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
+	"github.com/brushknight/mergefs/internal/ports/in/usecases"
 )
 
 //go:embed all:dist
@@ -23,7 +38,7 @@ var dist embed.FS
 
 // Server serves the API and the web app.
 type Server struct {
-	svc    in.Storage
+	uc     usecases.UseCases
 	events in.Events
 	token  string
 	log    *slog.Logger
@@ -31,8 +46,8 @@ type Server struct {
 }
 
 // New builds the handler. extra mounts more handlers behind the token (the MCP endpoint at /mcp).
-func New(svc in.Storage, events in.Events, token string, log *slog.Logger, extra map[string]http.Handler) *Server {
-	s := &Server{svc: svc, events: events, token: token, log: log, mux: http.NewServeMux()}
+func New(uc usecases.UseCases, events in.Events, token string, log *slog.Logger, extra map[string]http.Handler) *Server {
+	s := &Server{uc: uc, events: events, token: token, log: log, mux: http.NewServeMux()}
 	auth := s.auth
 	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.mux.Handle("GET /api/v1/drives", auth(s.drives))
@@ -121,7 +136,7 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 }
 
 func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
-	h := s.svc.Health(r.Context())
+	h, _ := s.uc.Health.Handle(r.Context(), health.Query{})
 	code := http.StatusOK
 	if !h.OK {
 		code = http.StatusServiceUnavailable
@@ -130,7 +145,7 @@ func (s *Server) healthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) drives(w http.ResponseWriter, r *http.Request) {
-	ds, err := s.svc.Drives(r.Context())
+	ds, err := s.uc.Drives.Handle(r.Context(), drives.Query{})
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -139,7 +154,7 @@ func (s *Server) drives(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
-	t, err := s.svc.Tree(r.Context(), r.URL.Query().Get("path"))
+	t, err := s.uc.Tree.Handle(r.Context(), tree.Query{Path: r.URL.Query().Get("path")})
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -148,7 +163,7 @@ func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
-	f, err := s.svc.File(r.Context(), r.URL.Query().Get("path"))
+	f, err := s.uc.FileInfo.Handle(r.Context(), fileinfo.Query{Path: r.URL.Query().Get("path")})
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -162,7 +177,7 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "path is required")
 		return
 	}
-	if err := s.svc.Delete(r.Context(), q.Get("path"), q.Get("confirm")); err != nil {
+	if err := s.uc.Delete.Handle(r.Context(), remove.Command{Path: q.Get("path"), Confirm: q.Get("confirm")}); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -170,14 +185,11 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) rename(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		From string `json:"from"`
-		To   string `json:"to"`
-	}
+	var body rename.Command
 	if !decode(w, r, &body) {
 		return
 	}
-	if err := s.svc.Rename(r.Context(), body.From, body.To); err != nil {
+	if err := s.uc.Rename.Handle(r.Context(), body); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -185,14 +197,11 @@ func (s *Server) rename(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pin(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Path   string `json:"path"`
-		Pinned bool   `json:"pinned"`
-	}
+	var body pin.Command
 	if !decode(w, r, &body) {
 		return
 	}
-	res, err := s.svc.SetPinned(r.Context(), body.Path, body.Pinned)
+	res, err := s.uc.Pin.Handle(r.Context(), body)
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -201,14 +210,11 @@ func (s *Server) pin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) fastOnly(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Path     string `json:"path"`
-		FastOnly bool   `json:"fast_only"`
-	}
+	var body fastonly.Command
 	if !decode(w, r, &body) {
 		return
 	}
-	if err := s.svc.SetFastOnly(r.Context(), body.Path, body.FastOnly); err != nil {
+	if err := s.uc.FastOnly.Handle(r.Context(), body); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -216,7 +222,12 @@ func (s *Server) fastOnly(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) move(w http.ResponseWriter, r *http.Request) {
-	var req in.MoveRequest
+	// one call for both commands: "to" picks one
+	var req struct {
+		Paths []string        `json:"paths"`
+		To    domain.Location `json:"to"`
+		Force bool            `json:"force,omitempty"`
+	}
 	if !decode(w, r, &req) {
 		return
 	}
@@ -224,7 +235,16 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "paths is required")
 		return
 	}
-	res, err := s.svc.Move(r.Context(), req)
+	var res in.MoveResult
+	var err error
+	switch req.To {
+	case domain.Fast:
+		res, err = s.uc.MoveToFast.Handle(r.Context(), movetofast.Command{Paths: req.Paths})
+	case domain.Slow:
+		res, err = s.uc.MoveToSlow.Handle(r.Context(), movetoslow.Command{Paths: req.Paths, Force: req.Force})
+	default:
+		err = in.ErrBadMove
+	}
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -260,7 +280,7 @@ func (s *Server) jobs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	js, err := s.svc.Jobs(r.Context(), states, limit)
+	js, err := s.uc.Jobs.Handle(r.Context(), jobs.Query{States: states, Limit: limit})
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -286,7 +306,7 @@ func (s *Server) job(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	j, err := s.svc.Job(r.Context(), id)
+	j, err := s.uc.Job.Handle(r.Context(), job.Query{ID: id})
 	if err != nil {
 		s.fail(w, r, err)
 		return
@@ -299,7 +319,7 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.svc.CancelJob(r.Context(), id); err != nil {
+	if err := s.uc.CancelJob.Handle(r.Context(), canceljob.Command{ID: id}); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -307,7 +327,7 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) scan(w http.ResponseWriter, r *http.Request) {
-	if err := s.svc.Scan(r.Context()); err != nil {
+	if err := s.uc.Scan.Handle(r.Context(), scancmd.Command{}); err != nil {
 		s.fail(w, r, err)
 		return
 	}

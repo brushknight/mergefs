@@ -11,12 +11,15 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/out"
 )
 
-// Move queues moves of files, or of every file in folders. A move to fast that would not fit is refused whole,
+// move queues moves of files, or of every file in folders. A move to fast that would not fit is refused whole,
 // before anything is queued. A move to slow skips the files the rules keep on fast and says why.
-func (s *Service) Move(ctx context.Context, req in.MoveRequest) (in.MoveResult, error) {
+func (s *Service) move(ctx context.Context, req moveReq) (in.MoveResult, error) {
 	res := in.MoveResult{Jobs: []int64{}, Skipped: []in.Skipped{}}
 	if !req.To.Valid() {
 		return res, in.ErrBadMove
+	}
+	if len(req.Paths) == 0 {
+		return res, fmt.Errorf("%w: paths is required", in.ErrBadPath)
 	}
 	var paths []string
 	for _, p := range req.Paths {
@@ -154,8 +157,8 @@ func (s *Service) exists(loc domain.Location, p string) (out.Entry, bool, error)
 	return e, err == nil, err
 }
 
-// Rename renames a file or folder on both branches and in the index. It never writes over anything.
-func (s *Service) Rename(ctx context.Context, from, to string) error {
+// rename renames a file or folder on both branches and in the index. It never writes over anything.
+func (s *Service) rename(ctx context.Context, from, to string) error {
 	f, err := cleanPath(from)
 	if err != nil {
 		return err
@@ -220,9 +223,9 @@ func (s *Service) Rename(ctx context.Context, from, to string) error {
 	return nil
 }
 
-// Delete removes a file or folder from both branches: the only call that ever removes a slow copy. confirm must
+// remove deletes a file or folder from both branches: the only call that ever removes a slow copy. confirm must
 // repeat the path.
-func (s *Service) Delete(ctx context.Context, path, confirm string) error {
+func (s *Service) remove(ctx context.Context, path, confirm string) error {
 	p, err := cleanPath(path)
 	if err != nil {
 		return err
@@ -276,9 +279,9 @@ func (s *Service) Delete(ctx context.Context, path, confirm string) error {
 	return nil
 }
 
-// SetPinned pins or unpins a file, or every file in a folder. A pinned file stays on fast; pinning a stored file
+// setPinned pins or unpins a file, or every file in a folder. A pinned file stays on fast; pinning a stored file
 // also queues its move to fast.
-func (s *Service) SetPinned(ctx context.Context, path string, on bool) (in.MoveResult, error) {
+func (s *Service) setPinned(ctx context.Context, path string, on bool) (in.MoveResult, error) {
 	p, err := cleanPath(path)
 	if err != nil {
 		return in.MoveResult{}, err
@@ -310,12 +313,12 @@ func (s *Service) SetPinned(ctx context.Context, path string, on bool) (in.MoveR
 	if err != nil || len(stored) == 0 {
 		return in.MoveResult{Jobs: []int64{}, Skipped: []in.Skipped{}}, err
 	}
-	return s.Move(ctx, in.MoveRequest{Paths: stored, To: domain.Fast})
+	return s.move(ctx, moveReq{Paths: stored, To: domain.Fast})
 }
 
-// SetFastOnly marks a folder fast only (nothing under it is protected or stored away), or clears the mark. The
+// setFastOnly marks a folder fast only (nothing under it is protected or stored away), or clears the mark. The
 // mark is a file in the folder on fast, so it survives a lost index.
-func (s *Service) SetFastOnly(ctx context.Context, dir string, on bool) error {
+func (s *Service) setFastOnly(ctx context.Context, dir string, on bool) error {
 	d, err := cleanPath(dir)
 	if err != nil {
 		return err

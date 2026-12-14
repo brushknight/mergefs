@@ -21,8 +21,8 @@ func cleanPath(p string) (string, error) {
 	return c, nil
 }
 
-// Drives reports both branches' capacity.
-func (s *Service) Drives(context.Context) ([]in.Drive, error) {
+// drives reports both branches' capacity.
+func (s *Service) drives(context.Context) ([]in.Drive, error) {
 	var ds []in.Drive
 	for _, d := range []struct {
 		loc  domain.Location
@@ -69,8 +69,8 @@ func brief(j domain.Job) *in.JobBrief {
 	return &in.JobBrief{ID: j.ID, Kind: j.Kind, State: j.State, BytesDone: j.BytesDone, BytesTotal: j.BytesTotal}
 }
 
-// Tree lists one folder's children from both branches, joined with the index.
-func (s *Service) Tree(ctx context.Context, path string) (in.Tree, error) {
+// tree lists one folder's children from both branches, joined with the index.
+func (s *Service) tree(ctx context.Context, path string) (in.Tree, error) {
 	dir, err := cleanPath(path)
 	if err != nil {
 		return in.Tree{}, err
@@ -183,8 +183,8 @@ func (s *Service) isFile(p string) bool {
 	return false
 }
 
-// File describes one file.
-func (s *Service) File(ctx context.Context, path string) (in.FileInfo, error) {
+// file describes one file.
+func (s *Service) file(ctx context.Context, path string) (in.FileInfo, error) {
 	p, err := cleanPath(path)
 	if err != nil {
 		return in.FileInfo{}, err
@@ -229,8 +229,8 @@ func (s *Service) File(ctx context.Context, path string) (in.FileInfo, error) {
 	return fi, nil
 }
 
-// Jobs lists jobs, newest first.
-func (s *Service) Jobs(ctx context.Context, states []domain.JobState, limit int) ([]domain.Job, error) {
+// jobs lists jobs, newest first.
+func (s *Service) jobs(ctx context.Context, states []domain.JobState, limit int) ([]domain.Job, error) {
 	jobs, err := s.store.Jobs(ctx, out.JobFilter{States: states, Limit: limit})
 	if err != nil {
 		return nil, err
@@ -238,8 +238,8 @@ func (s *Service) Jobs(ctx context.Context, states []domain.JobState, limit int)
 	return s.withProgress(jobs), nil
 }
 
-// Job returns one job.
-func (s *Service) Job(ctx context.Context, id int64) (domain.Job, error) {
+// job returns one job.
+func (s *Service) job(ctx context.Context, id int64) (domain.Job, error) {
 	j, ok, err := s.store.Job(ctx, id)
 	if err != nil {
 		return j, err
@@ -250,9 +250,9 @@ func (s *Service) Job(ctx context.Context, id int64) (domain.Job, error) {
 	return s.withProgress([]domain.Job{j})[0], nil
 }
 
-// CancelJob cancels a queued or running job. A running copy stops and its part file goes; the source is never
+// cancelJob cancels a queued or running job. A running copy stops and its part file goes; the source is never
 // touched.
-func (s *Service) CancelJob(ctx context.Context, id int64) error {
+func (s *Service) cancelJob(ctx context.Context, id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	j, ok, err := s.store.Job(ctx, id)
@@ -277,8 +277,8 @@ func (s *Service) CancelJob(ctx context.Context, id int64) error {
 	return nil
 }
 
-// Health checks the index and the merged folder.
-func (s *Service) Health(ctx context.Context) in.Health {
+// health checks the index and the merged folder.
+func (s *Service) health(ctx context.Context) in.Health {
 	h := in.Health{DB: s.store.Ping(ctx) == nil, Media: "not checked", Version: s.cfg.Version}
 	mounted, configured := s.mount.Mounted()
 	switch {

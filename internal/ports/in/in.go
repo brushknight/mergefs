@@ -2,7 +2,6 @@
 package in
 
 import (
-	"context"
 	"errors"
 
 	"github.com/brushknight/mergefs/internal/domain"
@@ -90,13 +89,6 @@ type FileInfo struct {
 	Job             *JobBrief    `json:"job,omitempty"`
 }
 
-// MoveRequest asks for files or folders (all files inside) to go to a branch.
-type MoveRequest struct {
-	Paths []string        `json:"paths"`
-	To    domain.Location `json:"to"`
-	Force bool            `json:"force,omitempty"` // to slow: also files changed recently
-}
-
 // Skipped is a file a move left alone, and why.
 type Skipped struct {
 	Path   string `json:"path"`
@@ -115,23 +107,6 @@ type Health struct {
 	DB      bool   `json:"db"`
 	Media   string `json:"media"` // mounted, not mounted, not checked
 	Version string `json:"version"`
-}
-
-// Storage is every use case. The REST and MCP adapters depend on it, never on the implementation.
-type Storage interface {
-	Drives(ctx context.Context) ([]Drive, error)
-	Tree(ctx context.Context, path string) (Tree, error)
-	File(ctx context.Context, path string) (FileInfo, error)
-	Move(ctx context.Context, req MoveRequest) (MoveResult, error)
-	Jobs(ctx context.Context, states []domain.JobState, limit int) ([]domain.Job, error)
-	Job(ctx context.Context, id int64) (domain.Job, error)
-	CancelJob(ctx context.Context, id int64) error
-	Rename(ctx context.Context, from, to string) error
-	Delete(ctx context.Context, path, confirm string) error
-	SetPinned(ctx context.Context, path string, on bool) (MoveResult, error)
-	SetFastOnly(ctx context.Context, dir string, on bool) error
-	Scan(ctx context.Context) error
-	Health(ctx context.Context) Health
 }
 
 // Changes is what the watcher calls when something under path changed on fast.

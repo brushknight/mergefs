@@ -18,12 +18,50 @@ import (
 	"github.com/brushknight/mergefs/internal/adapters/mcp"
 	"github.com/brushknight/mergefs/internal/domain"
 	"github.com/brushknight/mergefs/internal/ports/in"
+	canceljob "github.com/brushknight/mergefs/internal/ports/in/commands/cancel_job"
+	movetofast "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_fast"
+	movetoslow "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_slow"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
+	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/tree"
+	"github.com/brushknight/mergefs/internal/ports/in/usecases"
 )
 
+type moveRequest struct {
+	Paths []string
+	To    domain.Location
+	Force bool
+}
+
 type fake struct {
-	in.Storage // methods not used here panic
-	moves      []in.MoveRequest
-	states     []domain.JobState
+	moves  []moveRequest
+	states []domain.JobState
+}
+
+// uc puts the fake behind the handler bundle; handlers the tools never call stay nil.
+func (f *fake) uc() usecases.UseCases {
+	return usecases.UseCases{
+		Commands: usecases.Commands{
+			MoveToFast: movetofast.HandlerFunc(func(ctx context.Context, c movetofast.Command) (in.MoveResult, error) {
+				return f.Move(ctx, moveRequest{Paths: c.Paths, To: domain.Fast})
+			}),
+			MoveToSlow: movetoslow.HandlerFunc(func(ctx context.Context, c movetoslow.Command) (in.MoveResult, error) {
+				return f.Move(ctx, moveRequest{Paths: c.Paths, To: domain.Slow, Force: c.Force})
+			}),
+			CancelJob: canceljob.HandlerFunc(func(ctx context.Context, c canceljob.Command) error { return f.CancelJob(ctx, c.ID) }),
+		},
+		Queries: usecases.Queries{
+			Drives:   drives.HandlerFunc(func(ctx context.Context, _ drives.Query) ([]in.Drive, error) { return f.Drives(ctx) }),
+			Tree:     tree.HandlerFunc(func(ctx context.Context, q tree.Query) (in.Tree, error) { return f.Tree(ctx, q.Path) }),
+			FileInfo: fileinfo.HandlerFunc(func(ctx context.Context, q fileinfo.Query) (in.FileInfo, error) { return f.File(ctx, q.Path) }),
+			Jobs: jobs.HandlerFunc(func(ctx context.Context, q jobs.Query) ([]domain.Job, error) {
+				return f.Jobs(ctx, q.States, q.Limit)
+			}),
+			Health: health.HandlerFunc(func(context.Context, health.Query) (in.Health, error) { return in.Health{OK: true}, nil }),
+		},
+	}
 }
 
 func (f *fake) Drives(context.Context) ([]in.Drive, error) {
@@ -38,7 +76,7 @@ func (f *fake) File(_ context.Context, p string) (in.FileInfo, error) {
 	}
 	return in.FileInfo{Path: p, State: domain.StateReady, Blake3: "ab"}, nil
 }
-func (f *fake) Move(_ context.Context, r in.MoveRequest) (in.MoveResult, error) {
+func (f *fake) Move(_ context.Context, r moveRequest) (in.MoveResult, error) {
 	f.moves = append(f.moves, r)
 	return in.MoveResult{Jobs: []int64{1}, Skipped: []in.Skipped{}}, nil
 }
@@ -68,7 +106,7 @@ func connect(t *testing.T, url, tok string) (*sdk.ClientSession, error) {
 
 func setup(t *testing.T) (*fake, *httptest.Server) {
 	f := &fake{}
-	h := httpa.New(f, events.New(), "tok", slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]http.Handler{"/mcp": mcp.Handler(f, "test")})
+	h := httpa.New(f.uc(), events.New(), "tok", slog.New(slog.NewTextHandler(io.Discard, nil)), map[string]http.Handler{"/mcp": mcp.Handler(f.uc(), "test")})
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return f, srv
