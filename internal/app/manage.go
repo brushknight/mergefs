@@ -78,7 +78,7 @@ func (s *Service) move(ctx context.Context, req moveReq) (in.MoveResult, error) 
 				res.Skipped = append(res.Skipped, in.Skipped{Path: f.Path, Reason: "a move is already queued"})
 			default:
 				need += f.Size
-				queue = append(queue, domain.Job{Kind: domain.JobToFast, Path: f.Path})
+				queue = append(queue, domain.Job{Kind: domain.JobToFast, Path: f.Path, Size: f.Size})
 			}
 		}
 		// what queued moves to fast will take too
@@ -119,10 +119,23 @@ func (s *Service) move(ctx context.Context, req moveReq) (in.MoveResult, error) 
 				res.Skipped = append(res.Skipped, in.Skipped{Path: f.Path, Reason: err.Error()})
 				continue
 			}
-			queue = append(queue, domain.Job{Kind: domain.JobToSlow, Path: f.Path, Force: req.Force})
+			queue = append(queue, domain.Job{Kind: domain.JobToSlow, Path: f.Path, Force: req.Force, Size: f.Size})
+		}
+	}
+	if len(queue) > 0 {
+		g := domain.Group{To: req.To, Files: len(queue), CreatedAt: s.clock.Now().Unix()}
+		if len(paths) == 1 {
+			g.Name = domain.Base(paths[0])
+		}
+		for _, j := range queue {
+			g.Bytes += j.Size
+		}
+		if res.Group, err = s.store.AddGroup(ctx, g); err != nil {
+			return res, err
 		}
 	}
 	for _, j := range queue {
+		j.Group = res.Group
 		id, err := s.addJob(ctx, j)
 		if err != nil {
 			return res, err

@@ -84,6 +84,9 @@ type Service struct {
 
 	scanMu sync.Mutex // one scan at a time
 
+	rateMu sync.Mutex
+	rates  map[int64]*domain.Rate // the open moves' speed
+
 	touchMu sync.Mutex
 	touched map[string]time.Time // paths the watcher reported, with the last report
 }
@@ -91,6 +94,8 @@ type Service struct {
 type runningJob struct {
 	id     int64
 	path   string
+	group  int64
+	size   int64
 	cancel context.CancelFunc
 	prog   *progress
 }
@@ -112,6 +117,7 @@ func New(cfg Config, p Ports, log *slog.Logger) *Service {
 		scanCh:  make(chan struct{}, 1),
 		lost:    map[string]lostCopy{},
 		touched: map[string]time.Time{},
+		rates:   map[int64]*domain.Rate{},
 	}
 }
 
@@ -132,6 +138,8 @@ func (s *Service) Run(ctx context.Context) error {
 	defer tick.Stop()
 	drives := time.NewTicker(30 * time.Second)
 	defer drives.Stop()
+	speed := time.NewTicker(time.Second)
+	defer speed.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -143,6 +151,8 @@ func (s *Service) Run(ctx context.Context) error {
 			s.scanLogged(ctx)
 		case <-tick.C:
 			s.processTouched(ctx)
+		case <-speed.C:
+			s.sampleRunning(ctx)
 		case <-drives.C:
 			s.ev.Publish(domain.Event{Type: "drives"})
 		}

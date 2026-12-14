@@ -62,7 +62,7 @@ func (s *Service) runOne(ctx context.Context, j domain.Job) {
 		}
 	}
 	s.mu.Lock()
-	s.running.Store(&runningJob{id: j.ID, path: j.Path, cancel: cancel, prog: prog})
+	s.running.Store(&runningJob{id: j.ID, path: j.Path, group: j.Group, size: j.Size, cancel: cancel, prog: prog})
 	j.State, j.StartedAt = domain.JobRunning, s.clock.Now().Unix()
 	err := s.store.SaveJob(ctx, j)
 	s.mu.Unlock()

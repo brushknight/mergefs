@@ -217,3 +217,47 @@ func TestWindowsAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestRate(t *testing.T) {
+	var r Rate
+	t0 := time.Unix(1000, 0)
+	if _, ok := r.PerSecond(); ok {
+		t.Fatal("no samples, no speed")
+	}
+	r.Add(t0, 0)
+	r.Add(t0.Add(500*time.Millisecond), 50)
+	if _, ok := r.PerSecond(); ok {
+		t.Fatal("under a second is too little to tell")
+	}
+	r.Add(t0.Add(2*time.Second), 200)
+	if v, ok := r.PerSecond(); !ok || v != 100 {
+		t.Fatalf("speed %v %v", v, ok)
+	}
+	// old samples fall out of the window
+	r.Add(t0.Add(20*time.Second), 200)
+	r.Add(t0.Add(22*time.Second), 600)
+	if v, _ := r.PerSecond(); v != 200 {
+		t.Fatalf("windowed %v", v)
+	}
+	if s, ok := SecondsLeft(1000, 200); !ok || s != 5 {
+		t.Fatalf("left %v", s)
+	}
+	if _, ok := SecondsLeft(1000, 0); ok {
+		t.Fatal("no speed, no time left")
+	}
+}
+
+func TestGroupState(t *testing.T) {
+	for want, g := range map[string]GroupStats{
+		"queued":    {Queued: 3},
+		"running":   {Queued: 2, Running: 1, Done: 1},
+		"done":      {Done: 3},
+		"failed":    {Failed: 2},
+		"partial":   {Done: 1, Failed: 1},
+		"cancelled": {Cancelled: 2},
+	} {
+		if got := g.State(); got != want {
+			t.Errorf("%+v: %s, want %s", g, got, want)
+		}
+	}
+}

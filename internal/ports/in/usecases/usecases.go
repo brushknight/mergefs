@@ -12,6 +12,7 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/scan"
 	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/activity"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
@@ -47,6 +48,7 @@ type Queries struct {
 	Search   search.Handler
 	Totals   totals.Handler
 	Settings settings.Handler
+	Activity activity.Handler
 }
 
 // UseCases is every handler.

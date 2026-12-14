@@ -14,6 +14,7 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/scan"
 	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/activity"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
@@ -36,7 +37,7 @@ func (s *Service) UseCases() usecases.UseCases {
 		},
 		Queries: usecases.Queries{
 			Drives: Drives{s}, Tree: Tree{s}, FileInfo: FileInfo{s}, Jobs: Jobs{s}, Job: Job{s}, Health: Health{s},
-			Search: Search{s}, Totals: Totals{s}, Settings: Settings{s},
+			Search: Search{s}, Totals: Totals{s}, Settings: Settings{s}, Activity: Activity{s},
 		},
 	}
 }
@@ -99,6 +100,12 @@ func (h Rename) Handle(ctx context.Context, c rename.Command) error {
 type CancelJob struct{ s *Service }
 
 func (h CancelJob) Handle(ctx context.Context, c canceljob.Command) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	if c.Group > 0 {
+		return h.s.cancelGroup(ctx, c.Group)
+	}
 	return h.s.cancelJob(ctx, c.ID)
 }
 
@@ -115,6 +122,13 @@ func (h SettingsUpdate) Handle(ctx context.Context, c settingsupdate.Command) (i
 }
 
 // Queries.
+
+// Activity handles queries/activity.
+type Activity struct{ s *Service }
+
+func (h Activity) Handle(ctx context.Context, q activity.Query) (in.Activity, error) {
+	return h.s.activity(ctx, q.Limit)
+}
 
 // Settings handles queries/settings.
 type Settings struct{ s *Service }

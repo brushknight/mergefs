@@ -13,6 +13,7 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/commands/pin"
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
 	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/activity"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/job"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/jobs"
@@ -79,6 +80,14 @@ func (s *Service) Settings(ctx context.Context) (in.Settings, error) {
 
 func (s *Service) UpdateSettings(ctx context.Context, smb, windows *string, rotate bool) (in.SettingsUpdated, error) {
 	return s.UseCases().SettingsUpdate.Handle(ctx, settingsupdate.Command{SMBAddress: smb, WindowsAddress: windows, RotateToken: rotate})
+}
+
+func (s *Service) Activity(ctx context.Context, limit int) (in.Activity, error) {
+	return s.UseCases().Activity.Handle(ctx, activity.Query{Limit: limit})
+}
+
+func (s *Service) CancelGroup(ctx context.Context, id int64) error {
+	return s.UseCases().CancelJob.Handle(ctx, canceljob.Command{Group: id})
 }
 
 func (s *Service) File(ctx context.Context, p string) (in.FileInfo, error) {

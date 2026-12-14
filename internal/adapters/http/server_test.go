@@ -26,6 +26,7 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
 	scancmd "github.com/brushknight/mergefs/internal/ports/in/commands/scan"
 	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/activity"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
@@ -115,6 +116,9 @@ func (f *fake) uc() usecases.UseCases {
 				return f.Rename(ctx, c.From, c.To)
 			}),
 			CancelJob: canceljob.HandlerFunc(func(ctx context.Context, c canceljob.Command) error {
+				if c.Group > 0 {
+					return f.call(fmt.Sprintf("cancel group %d", c.Group))
+				}
 				return f.CancelJob(ctx, c.ID)
 			}),
 			SettingsUpdate: settingsupdate.HandlerFunc(func(_ context.Context, c settingsupdate.Command) (in.SettingsUpdated, error) {
@@ -143,6 +147,11 @@ func (f *fake) uc() usecases.UseCases {
 			}),
 			Settings: settings.HandlerFunc(func(context.Context, settings.Query) (in.Settings, error) {
 				return in.Settings{TokenSource: "file", Storages: []in.StoragePath{{Name: "fast", Path: "/srv/fast"}}}, f.call("get settings")
+			}),
+			Activity: activity.HandlerFunc(func(_ context.Context, q activity.Query) (in.Activity, error) {
+				left := int64(42)
+				return in.Activity{Moves: []in.Move{{ID: 3, To: domain.Slow, Files: 38, State: "running", SecondsLeft: &left}}},
+					f.call(fmt.Sprintf("activity %d", q.Limit))
 			}),
 			Search: search.HandlerFunc(func(_ context.Context, q search.Query) (in.Search, error) {
 				return in.Search{Query: q.Text, Total: 1, Items: []in.SearchItem{}}, f.call(fmt.Sprintf("search %s %d %d", q.Text, q.Offset, q.Limit))
@@ -430,4 +439,26 @@ func TestSettingsCalls(t *testing.T) {
 		t.Fatalf("new token %v %v", err, res.StatusCode)
 	}
 	res.Body.Close()
+}
+
+func TestActivityCalls(t *testing.T) {
+	f, _, srv := setup()
+	defer srv.Close()
+	code, m := do(t, srv, "GET", "/api/v1/activity?limit=5", "", true)
+	moves, _ := m["moves"].([]any)
+	if code != 200 || len(moves) != 1 || moves[0].(map[string]any)["seconds_left"].(float64) != 42 {
+		t.Fatalf("activity %d %v", code, m)
+	}
+	if code, m := do(t, srv, "DELETE", "/api/v1/activity/3", "", true); code != 202 || m["cancelled_group"].(float64) != 3 {
+		t.Fatalf("cancel %d %v", code, m)
+	}
+	if code, _ := do(t, srv, "DELETE", "/api/v1/activity/x", "", true); code != 400 {
+		t.Fatalf("bad id %d", code)
+	}
+	if code, _ := do(t, srv, "GET", "/api/v1/activity?limit=-1", "", true); code != 400 {
+		t.Fatalf("bad limit %d", code)
+	}
+	if got := strings.Join(f.calls, "|"); got != "activity 5|cancel group 3" {
+		t.Fatalf("calls %s", got)
+	}
 }

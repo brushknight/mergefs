@@ -131,8 +131,10 @@ type Skipped struct {
 	Reason string `json:"reason"`
 }
 
-// MoveResult lists the jobs queued and the files left alone.
+// MoveResult lists the jobs queued and the files left alone. Group is the move's activity line (0: nothing
+// queued).
 type MoveResult struct {
+	Group   int64     `json:"group,omitempty"`
 	Jobs    []int64   `json:"jobs"`
 	Skipped []Skipped `json:"skipped"`
 }
@@ -164,6 +166,41 @@ type StoragePath struct {
 type SettingsUpdated struct {
 	Settings Settings `json:"settings"`
 	Token    string   `json:"token,omitempty"`
+}
+
+// Activity is the moves people asked for, newest first, and the background work.
+type Activity struct {
+	Moves      []Move     `json:"moves"`
+	Background Background `json:"background"`
+}
+
+// Move is one move as one line: "38 files to safe".
+type Move struct {
+	ID          int64           `json:"id"`
+	To          domain.Location `json:"to"`
+	Name        string          `json:"name,omitempty"` // the one file or folder asked for
+	Files       int             `json:"files"`
+	Bytes       int64           `json:"bytes"`
+	State       string          `json:"state"` // queued, running, done, failed, partial, cancelled
+	Done        int             `json:"done"`
+	Failed      int             `json:"failed"`
+	Cancelled   int             `json:"cancelled"`
+	Waiting     int             `json:"waiting"` // queued, not running yet
+	BytesDone   int64           `json:"bytes_done"`
+	Percent     float64         `json:"percent"`
+	Current     string          `json:"current,omitempty"`      // the file moving now
+	Speed       int64           `json:"speed,omitempty"`        // bytes a second, over the last seconds
+	SecondsLeft *int64          `json:"seconds_left,omitempty"` // once a speed is known
+	Error       string          `json:"error,omitempty"`        // the first failure
+	FailedPath  string          `json:"failed_path,omitempty"`
+	CreatedAt   int64           `json:"created_at"`
+	FinishedAt  int64           `json:"finished_at,omitempty"`
+}
+
+// Background is the work nobody asked for: safe copies of new files, checks.
+type Background struct {
+	Queued  int `json:"queued"`
+	Running int `json:"running"`
 }
 
 // Health is the service's own check.

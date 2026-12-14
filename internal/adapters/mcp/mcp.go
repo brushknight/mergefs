@@ -64,6 +64,7 @@ type Job struct {
 	Kind       domain.JobKind  `json:"kind"`
 	Path       string          `json:"path"`
 	State      domain.JobState `json:"state"`
+	Group      int64           `json:"group,omitempty"`
 	BytesDone  int64           `json:"bytes_done"`
 	BytesTotal int64           `json:"bytes_total"`
 	Error      string          `json:"error,omitempty"`
@@ -82,7 +83,7 @@ type CancelOut struct {
 }
 
 func toJob(j domain.Job) Job {
-	return Job{ID: j.ID, Kind: j.Kind, Path: j.Path, State: j.State, BytesDone: j.BytesDone, BytesTotal: j.BytesTotal,
+	return Job{ID: j.ID, Kind: j.Kind, Path: j.Path, State: j.State, Group: j.Group, BytesDone: j.BytesDone, BytesTotal: j.BytesTotal,
 		Error: j.Error, CreatedAt: j.CreatedAt, FinishedAt: j.FinishedAt}
 }
 

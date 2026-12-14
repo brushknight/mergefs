@@ -38,7 +38,12 @@ type FileStore interface {
 	RequeueRunning(ctx context.Context) (int, error)
 	// FinishJob saves the job and the file record in one transaction; f nil leaves the record alone.
 	FinishJob(ctx context.Context, j domain.Job, f *domain.File) error
-	// PruneJobs removes finished jobs older than before.
+	// AddGroup saves a move's group; its jobs carry its id.
+	AddGroup(ctx context.Context, g domain.Group) (int64, error)
+	// Groups lists the newest groups first, with where their jobs are; GroupStats is one.
+	Groups(ctx context.Context, limit int) ([]domain.GroupStats, error)
+	GroupStats(ctx context.Context, id int64) (domain.GroupStats, bool, error)
+	// PruneJobs removes finished jobs older than before, and groups left without jobs.
 	PruneJobs(ctx context.Context, before time.Time) (int, error)
 	Ping(ctx context.Context) error
 }
@@ -60,6 +65,7 @@ type Tokens interface {
 type JobFilter struct {
 	States []domain.JobState
 	Under  string
+	Group  int64
 	Limit  int
 }
 

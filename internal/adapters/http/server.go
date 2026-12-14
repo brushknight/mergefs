@@ -24,6 +24,7 @@ import (
 	"github.com/brushknight/mergefs/internal/ports/in/commands/rename"
 	scancmd "github.com/brushknight/mergefs/internal/ports/in/commands/scan"
 	settingsupdate "github.com/brushknight/mergefs/internal/ports/in/commands/settings_update"
+	"github.com/brushknight/mergefs/internal/ports/in/queries/activity"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/drives"
 	fileinfo "github.com/brushknight/mergefs/internal/ports/in/queries/file_info"
 	"github.com/brushknight/mergefs/internal/ports/in/queries/health"
@@ -72,6 +73,8 @@ func New(uc usecases.UseCases, events in.Events, tokens Tokens, log *slog.Logger
 	s.mux.Handle("GET /api/v1/jobs", auth(s.jobs))
 	s.mux.Handle("GET /api/v1/jobs/{id}", auth(s.job))
 	s.mux.Handle("DELETE /api/v1/jobs/{id}", auth(s.cancelJob))
+	s.mux.Handle("GET /api/v1/activity", auth(s.activity))
+	s.mux.Handle("DELETE /api/v1/activity/{id}", auth(s.cancelGroup))
 	s.mux.Handle("GET /api/v1/events", auth(s.stream))
 	s.mux.Handle("POST /api/v1/scan", auth(s.scan))
 	s.mux.Handle("GET /api/v1/settings", auth(s.getSettings))
@@ -314,6 +317,7 @@ type Job struct {
 	Kind       domain.JobKind  `json:"kind"`
 	Path       string          `json:"path"`
 	State      domain.JobState `json:"state"`
+	Group      int64           `json:"group,omitempty"`
 	Force      bool            `json:"force,omitempty"`
 	BytesDone  int64           `json:"bytes_done"`
 	BytesTotal int64           `json:"bytes_total"`
@@ -324,7 +328,7 @@ type Job struct {
 }
 
 func toJob(j domain.Job) Job {
-	return Job{ID: j.ID, Kind: j.Kind, Path: j.Path, State: j.State, Force: j.Force, BytesDone: j.BytesDone,
+	return Job{ID: j.ID, Kind: j.Kind, Path: j.Path, State: j.State, Group: j.Group, Force: j.Force, BytesDone: j.BytesDone,
 		BytesTotal: j.BytesTotal, Error: j.Error, CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt}
 }
 
@@ -405,6 +409,32 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
+	_, limit, ok := page(w, r)
+	if !ok {
+		return
+	}
+	a, err := s.uc.Activity.Handle(r.Context(), activity.Query{Limit: limit})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+// cancelGroup cancels every open job of one move.
+func (s *Server) cancelGroup(w http.ResponseWriter, r *http.Request) {
+	id, ok := jobID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.uc.CancelJob.Handle(r.Context(), canceljob.Command{Group: id}); err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"cancelled_group": id})
 }
 
 func (s *Server) scan(w http.ResponseWriter, r *http.Request) {

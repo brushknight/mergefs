@@ -226,11 +226,11 @@ func (s *Store) DeleteUnder(ctx context.Context, path string) error {
 	return err
 }
 
-const jobCols = `id, kind, path, from_path, state, force, bytes_done, bytes_total, error, created_at, started_at, finished_at`
+const jobCols = `id, kind, path, from_path, group_id, size, state, force, bytes_done, bytes_total, error, created_at, started_at, finished_at`
 
 func scanJob(r scanner) (domain.Job, error) {
 	var j domain.Job
-	err := r.Scan(&j.ID, &j.Kind, &j.Path, &j.From, &j.State, &j.Force, &j.BytesDone, &j.BytesTotal, &j.Error, &j.CreatedAt, &j.StartedAt, &j.FinishedAt)
+	err := r.Scan(&j.ID, &j.Kind, &j.Path, &j.From, &j.Group, &j.Size, &j.State, &j.Force, &j.BytesDone, &j.BytesTotal, &j.Error, &j.CreatedAt, &j.StartedAt, &j.FinishedAt)
 	return j, err
 }
 
@@ -253,9 +253,9 @@ func (s *Store) jobs(ctx context.Context, q string, args ...any) ([]domain.Job, 
 
 // AddJob inserts a job and returns its id.
 func (s *Store) AddJob(ctx context.Context, j domain.Job) (int64, error) {
-	r, err := s.db.ExecContext(ctx, `INSERT INTO jobs (kind, path, from_path, state, priority, force, bytes_done, bytes_total, error, created_at, started_at, finished_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		j.Kind, j.Path, j.From, j.State, j.Kind.Priority(), j.Force, j.BytesDone, j.BytesTotal, j.Error, j.CreatedAt, j.StartedAt, j.FinishedAt)
+	r, err := s.db.ExecContext(ctx, `INSERT INTO jobs (kind, path, from_path, group_id, size, state, priority, force, bytes_done, bytes_total, error, created_at, started_at, finished_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		j.Kind, j.Path, j.From, j.Group, j.Size, j.State, j.Kind.Priority(), j.Force, j.BytesDone, j.BytesTotal, j.Error, j.CreatedAt, j.StartedAt, j.FinishedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -289,6 +289,10 @@ func (s *Store) Jobs(ctx context.Context, f out.JobFilter) ([]domain.Job, error)
 		for _, st := range f.States {
 			args = append(args, st)
 		}
+	}
+	if f.Group != 0 {
+		q += ` AND group_id = ?`
+		args = append(args, f.Group)
 	}
 	if f.Under != "" {
 		w, a := under(f.Under)
@@ -353,6 +357,10 @@ func (s *Store) PruneJobs(ctx context.Context, before time.Time) (int, error) {
 		return 0, err
 	}
 	n, err := r.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM groups WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM jobs WHERE group_id = groups.id)`, before.Unix())
 	return int(n), err
 }
 
@@ -393,4 +401,59 @@ func (s *Store) SaveSettings(ctx context.Context, st domain.Settings) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// AddGroup saves a move's group.
+func (s *Store) AddGroup(ctx context.Context, g domain.Group) (int64, error) {
+	r, err := s.db.ExecContext(ctx, `INSERT INTO groups (kind, name, files, bytes, created_at) VALUES (?, ?, ?, ?, ?)`,
+		g.To, g.Name, g.Files, g.Bytes, g.CreatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return r.LastInsertId()
+}
+
+const groupStats = `SELECT g.id, g.kind, g.name, g.files, g.bytes, g.created_at,
+	coalesce(sum(j.state = 'queued'), 0), coalesce(sum(j.state = 'running'), 0), coalesce(sum(j.state = 'done'), 0),
+	coalesce(sum(j.state = 'failed'), 0), coalesce(sum(j.state = 'cancelled'), 0),
+	coalesce(sum(CASE WHEN j.state = 'done' THEN j.size ELSE 0 END), 0), coalesce(max(j.finished_at), 0),
+	coalesce((SELECT f.error FROM jobs f WHERE f.group_id = g.id AND f.state = 'failed' ORDER BY f.id LIMIT 1), ''),
+	coalesce((SELECT f.path FROM jobs f WHERE f.group_id = g.id AND f.state = 'failed' ORDER BY f.id LIMIT 1), '')
+	FROM groups g LEFT JOIN jobs j ON j.group_id = g.id`
+
+func scanGroup(r scanner) (domain.GroupStats, error) {
+	var g domain.GroupStats
+	err := r.Scan(&g.ID, &g.To, &g.Name, &g.Files, &g.Bytes, &g.CreatedAt, &g.Queued, &g.Running, &g.Done, &g.Failed,
+		&g.Cancelled, &g.DoneBytes, &g.FinishedAt, &g.Error, &g.ErrorPath)
+	if g.Open() {
+		g.FinishedAt = 0
+	}
+	return g, err
+}
+
+// Groups lists the newest groups first, with where their jobs are.
+func (s *Store) Groups(ctx context.Context, limit int) ([]domain.GroupStats, error) {
+	rows, err := s.db.QueryContext(ctx, groupStats+` GROUP BY g.id ORDER BY g.id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	gs := []domain.GroupStats{}
+	for rows.Next() {
+		g, err := scanGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		gs = append(gs, g)
+	}
+	return gs, rows.Err()
+}
+
+// GroupStats is one group.
+func (s *Store) GroupStats(ctx context.Context, id int64) (domain.GroupStats, bool, error) {
+	g, err := scanGroup(s.db.QueryRowContext(ctx, groupStats+` WHERE g.id = ? GROUP BY g.id`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return g, false, nil
+	}
+	return g, err == nil, err
 }

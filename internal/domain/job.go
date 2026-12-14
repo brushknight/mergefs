@@ -45,6 +45,8 @@ type Job struct {
 	State      JobState
 	Force      bool   // to_slow: also when the file changed recently
 	From       string // verify after a rename through the merged folder: where the slow copy was; a mismatch moves it back
+	Group      int64  // the move it belongs to; 0 for background jobs
+	Size       int64  // the file's size when queued (a group's progress)
 	BytesDone  int64
 	BytesTotal int64
 	Error      string // why it failed, or a note on a job that finished without doing anything
