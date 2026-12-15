@@ -45,16 +45,22 @@ image-multiarch:
 e2e:
 	web/e2e/run.sh
 
-# The README's animated hero: renders assets/src/hero.html at 15 fps for 18 s (Playwright from web/), then
-# assets/hero.webp (loops) and assets/hero.png (the still at 10.4 s, for reduced motion).
+# The README's animated hero: renders assets/src/hero.html at 2x, 30 fps for 12 s (Playwright from web/), then
+# assets/hero.mp4 (H.264), hero.jpg (its poster), hero.webp (15 fps, 960 wide, near-lossless, loops) and hero.png
+# (the still for reduced motion). Frames are overwritten in place.
 HERO_TMP ?= $(CURDIR)/bin/hero-frames
 hero:
 	test -d web/node_modules || (cd web && npm ci && npx playwright install chromium)
-	rm -rf $(HERO_TMP)
-	node assets/src/render.cjs $(HERO_TMP)
-	img2webp -loop 0 -mixed -d 67 -q 80 -o assets/hero.webp $(HERO_TMP)/f*.png
-	cp $(HERO_TMP)/still.png assets/hero.png
-	@ls -l assets/hero.webp assets/hero.png
+	node assets/src/render.cjs $(HERO_TMP) 30 10.5
+	ffmpeg -loglevel error -y -framerate 30 -i $(HERO_TMP)/f%04d.png -c:v libx264 -preset slow -crf 16 -tune animation \
+	  -pix_fmt yuv420p -movflags +faststart -an assets/hero.mp4
+	magick $(HERO_TMP)/still-10.5.png -quality 90 assets/hero.jpg
+	magick $(HERO_TMP)/still-10.5.png -filter Lanczos -resize 1280x640 -strip assets/hero.png
+	mkdir -p $(HERO_TMP)/w
+	for i in $$(seq 0 2 358); do n=$$(printf %04d $$i); \
+	  magick $(HERO_TMP)/f$$n.png -filter Lanczos -resize 960x480 $(HERO_TMP)/w/f$$n.png; done
+	img2webp -loop 0 -near_lossless 60 -m 6 -d 67 -o assets/hero.webp $(HERO_TMP)/w/f*.png
+	@ls -l assets/hero.mp4 assets/hero.jpg assets/hero.webp assets/hero.png
 
 mac:
 	cd mac && swift build -c release --product mergefs

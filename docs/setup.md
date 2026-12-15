@@ -44,7 +44,7 @@ In `deploy/.env`:
 | `PORT` | `8080` | API, MCP and web app |
 | `MERGEFS_TOKEN` | made on first start | One token for the API, MCP and web app |
 | `MERGEFS_SETTLE` | `60s` | A new or changed file gets its slow copy once it has not changed for this long |
-| `MERGEFS_RECENT` | `10m` | "To slow" skips files changed this recently, unless forced |
+| `MERGEFS_RECENT` | `10m` | "To safe" skips files changed this recently, unless forced |
 | `MERGEFS_COPY_LIMIT_MBPS` | `0` (none) | Caps the copier's reads, in MB/s |
 | `MERGEFS_FAST_MARGIN_PERCENT`, `MERGEFS_FAST_MARGIN_GB` | `5`, `50` | A move to fast is refused, before anything is copied, if fast would be left with less free space than the smaller of the two |
 
@@ -56,12 +56,12 @@ The binary also reads `MERGEFS_FAST`, `MERGEFS_SLOW`, `MERGEFS_DATA` (`/data`), 
 | State | Where | What happens |
 |---|---|---|
 | new | fast only | Once it has not changed for `MERGEFS_SETTLE`, it is copied to slow. |
-| ready | both | You edit the fast copy. "To slow" drops the fast copy. |
+| ready | both | You edit the fast copy. "To safe" drops the fast copy. |
 | stored | slow only | The merged folder shows the slow copy, read-only. "To fast" copies it back. |
 | changed | both, slow is older | The fast copy changed after its slow copy was made; a new slow copy is made once it settles. |
 
 Every copy is written to `name.mergefs-part`, hashed with BLAKE3 while it is read, synced, read back from the disk
-and compared, then renamed into place (never over another file). "To slow" reads both copies again and drops the fast
+and compared, then renamed into place (never over another file). "To safe" reads both copies again and drops the fast
 copy only if both match the recorded hash and the fast copy has not changed. A copy cut short by a crash leaves a
 `.mergefs-part` file, removed on the next start; the job runs again.
 
@@ -82,7 +82,7 @@ after.
 - **Renaming** a file or folder that has a slow copy renames its fast copy; the service sees the rename, checks by
   hash that the new name holds the same bytes, and renames the slow copy to match. Renaming something that is stored
   only (slow only) is refused in the merged folder: use `POST /api/v1/files/rename {"from": …, "to": …}`.
-- **Pinned files** stay on fast; "To slow" skips them. `POST /api/v1/files/pin {"path": …, "pinned": true}` (a folder
+- **Pinned files** stay on fast; "To safe" skips them. `POST /api/v1/files/pin {"path": …, "pinned": true}` (a folder
   pins every file in it; pinning a stored file brings it to fast). Pins are kept in a `.mergefs-pinned` file per
   folder on fast.
 - Names the service keeps for itself are never listed or moved: `*.mergefs-part`, `.mergefs-fast-only`,

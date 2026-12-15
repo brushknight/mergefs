@@ -1,9 +1,10 @@
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="assets/hero.png">
-    <img src="assets/hero.webp" width="100%" alt="One merged folder over fast storage and safe storage. New clips land on fast, a checked copy goes to safe storage, the fast copy is released, the editing app still sees every clip from safe storage, and a clip copies back to fast when it is needed again. The folder path never changes.">
+    <img src="assets/hero.webp" width="100%" alt="mergefs: your apps open one folder. Four apps connect to one merged folder, /media/2026-12-04_shoot. New clips land on the fast SSD, a copy goes to safe storage on an 8-bay NAS and is read back and checked, then the fast copy is released. DaVinci Resolve plays the clip from safe storage at the same path.">
   </picture>
 </p>
+<p align="center"><sub>The same loop as <a href="assets/hero.mp4">a video</a>.</sub></p>
 
 # mergefs
 
@@ -60,12 +61,33 @@ Left to right:
 
 - **Every file gets a checked copy in safe storage.** Once a new or changed file stops changing, it is copied, the
   copy is read back from disk, and its BLAKE3 hash is compared.
-- **"To slow" only releases the fast copy.** It reads both copies again and drops the fast one only if both match
+- **"To safe" only releases the fast copy.** It reads both copies again and drops the fast one only if both match
   and the file has not changed. It skips files changed in the last 10 minutes unless forced.
 - **Only an explicit API delete touches the safe copy.** Deleting a file in the merged folder removes its fast copy
   only; the safe copy shows again in its place.
 - **The files on disk are the truth.** Pins and fast-only folders are small marker files on fast. Lose the index
   and the next start rebuilds it.
+
+## Features
+
+Captures of the running v2 binary with demo files.
+
+**Where every file is, at a glance.** Each file and folder has two labels: one for fast, one for safe storage. Safe
+shows only after the copy is checked. One button moves it, **To fast** or **To safe**, and the bar at the bottom
+shows the move with the time left.
+
+<p align="center"><img src="assets/ui-light.png" width="100%" alt="The mergefs web app in light mode. At the top, the Fast SSD and the Safe storage NAS with their used space, and the merged folder address smb://nas.example/media. Below, a folder tree: C0103.MP4 is being copied to fast at 19 percent, C0104.MP4 is next, the other clips show Safe, and folders show All or a count. A bar at the bottom reads 2 files to fast, 13 percent, 1 min left, 1 waiting."></p>
+
+<table>
+<tr>
+<td width="50%"><b>Light and dark</b>, following the system.<br><br><img src="assets/ui-dark.png" alt="The web app in dark mode: the 2026-12-04_shoot folder open, its four clips labelled Fast and Safe, C0001.MP4 pinned to fast."></td>
+<td width="50%"><b>A menu on every row</b>, by right-click or the dots: To fast, To safe, Pin to fast, Keep on fast only, Get info, Copy path, Delete from both storages.<br><br><img src="assets/ui-menu.png" alt="The row menu open on C0003.MP4, with To fast greyed out because the file is already on fast, and Delete from both storages in red."></td>
+</tr>
+<tr>
+<td width="50%"><b>Settings</b>: the merged folder's addresses to copy and whether it is mounted, both storage folders, the token and the MCP command, and Scan now.<br><br><img src="assets/ui-settings.png" alt="The Settings sheet: the merged folder on your computers, on Windows and on the server, marked Mounted; Fast SSD and Safe storage with their folders and free space; the token hidden with Sign out; the command to add mergefs to Claude over MCP; Scan now."></td>
+<td width="50%"><b>A macOS menu-bar app</b>: both storages and what is moving, one click from the menu bar. <code>make mac</code> builds it (see <a href="docs/setup.md">setup</a>).<br><br><img src="assets/ui-mac.png" alt="The mergefs menu-bar panel on macOS: Fast SSD with 285 MB free, Safe storage with 2.6 GB free, 2 files moving to fast at 8 percent with 1 min left and 1 waiting, and the buttons Open folder and Open mergefs."></td>
+</tr>
+</table>
 
 ## Quick start
 
@@ -89,12 +111,6 @@ Two containers start: `mergefs-mount` (the merged folder) and `mergefs` (the con
 
 Share the merged folder, never the branch folders. More settings, and what each file state means, are in
 [docs/setup.md](docs/setup.md).
-
-## Web app
-
-Two capacity bars and the file tree, with a **To fast** or **To slow** button on every file and folder.
-
-<p align="center"><img src="assets/ui.png" width="720" alt="The mergefs web app: capacity bars for fast and slow, and a file tree where each file shows whether it is on fast, on slow or both, with To fast and To slow buttons."></p>
 
 ## REST API
 
