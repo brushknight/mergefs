@@ -1,12 +1,16 @@
 package app_test
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/brushknight/mergefs/internal/app"
 	"github.com/brushknight/mergefs/internal/domain"
+	"github.com/brushknight/mergefs/internal/ports/in"
+	movetofast "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_fast"
+	movetoslow "github.com/brushknight/mergefs/internal/ports/in/commands/move_to_slow"
 )
 
 // A long folder comes in pages: folders first, then files, by name; total counts every child.
@@ -125,5 +129,39 @@ func TestTotals(t *testing.T) {
 	}
 	if tot.Files != 4 || tot.Folders != 4 || tot.Bytes != 10 || tot.OnFast != 4 {
 		t.Fatalf("%+v", tot)
+	}
+}
+
+// "All to safe" on a search sends the search, not every path: the server moves the files the search matches.
+func TestMoveBySearch(t *testing.T) {
+	e := newEnv(t)
+	e.protected("a/C0001.mov", "1")
+	e.protected("b/C0002.mov", "22")
+	e.protected("c/other.mov", "333")
+	uc := e.svc.UseCases()
+	if _, err := uc.MoveToSlow.Handle(e.ctx, movetoslow.Command{Paths: []string{"a"}, Query: "c00"}); !errors.Is(err, in.ErrBadPath) {
+		t.Fatalf("paths and query both: %v", err)
+	}
+	if _, err := uc.MoveToSlow.Handle(e.ctx, movetoslow.Command{}); !errors.Is(err, in.ErrBadPath) {
+		t.Fatalf("neither: %v", err)
+	}
+	res, err := uc.MoveToSlow.Handle(e.ctx, movetoslow.Command{Query: "C00", Force: true})
+	if err != nil || len(res.Jobs) != 2 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	e.svc.Drain(e.ctx)
+	if e.has(domain.Fast, "a/C0001.mov") || e.has(domain.Fast, "b/C0002.mov") || !e.has(domain.Fast, "c/other.mov") {
+		t.Fatal("moved the wrong files")
+	}
+	res, err = uc.MoveToFast.Handle(e.ctx, movetofast.Command{Query: "b/"})
+	if err != nil || len(res.Jobs) != 1 {
+		t.Fatalf("by path %v %+v", err, res)
+	}
+	e.svc.Drain(e.ctx)
+	if !e.has(domain.Fast, "b/C0002.mov") || e.has(domain.Fast, "a/C0001.mov") {
+		t.Fatal("by path moved the wrong files")
+	}
+	if res, err := uc.MoveToFast.Handle(e.ctx, movetofast.Command{Query: "nothing-like-this"}); err != nil || len(res.Jobs) != 0 {
+		t.Fatalf("no match %v %+v", err, res)
 	}
 }

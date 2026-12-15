@@ -57,3 +57,20 @@ test("pin keeps a file on fast", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Unpin" }).click();
   await expect(row(page, "notes.txt").getByRole("button", { name: "notes.txt to safe" })).toBeEnabled();
 });
+
+test("All to safe on search sends the search, and the matched files move", async ({ page }) => {
+  await signIn(page);
+  const files = ["2026-11-20_travel/C0101.MP4", "2026-11-20_travel/day 1/C0003.MP4"];
+  await page.getByLabel("Search").fill("travel/");
+  await expect(page.getByTestId("found")).toHaveText("2 files");
+  for (const f of files) await expect(row(page, f).getByTestId("safe-label")).toHaveAttribute("data-label", "Safe", { timeout: 45_000 });
+  const req = page.waitForRequest((r) => r.url().endsWith("/api/v1/moves") && r.method() === "POST");
+  await page.getByRole("button", { name: "All to safe" }).click();
+  expect((await req).postDataJSON()).toEqual({ query: "travel/", to: "slow" });
+  for (const f of files) await expect(row(page, f).getByTestId("fast-label")).toHaveAttribute("data-label", "", { timeout: 45_000 });
+  await expect(row(page, "2026-12-04_unboxing/A/C0002.MP4")).toHaveCount(0); // not matched, not listed
+
+  // and back, the same way
+  await page.getByRole("button", { name: "All to fast" }).click();
+  for (const f of files) await expect(row(page, f).getByTestId("fast-label")).toHaveAttribute("data-label", "Fast", { timeout: 45_000 });
+});

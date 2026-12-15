@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/zeebo/blake3"
@@ -120,5 +121,116 @@ func TestPinsAndFastOnly(t *testing.T) {
 	b.SetFastOnly("x", false)
 	if b.FastOnly("x/y") {
 		t.Fatal("not cleared")
+	}
+}
+
+// A symlinked folder inside a storage must never lead an operation out of it (the verifier's repro: delete
+// link/victim.txt removed a file outside both storages).
+func TestNeverThroughALink(t *testing.T) {
+	b, f, s := branches(t)
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "victim.txt")
+	os.WriteFile(victim, []byte("not ours"), 0o644)
+	os.MkdirAll(filepath.Join(outside, "sub"), 0o755)
+	if err := os.Symlink(outside, filepath.Join(f, "link")); err != nil {
+		t.Fatal(err)
+	}
+	os.Symlink(outside, filepath.Join(s, "link"))
+	through := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, domain.ErrThroughLink) {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	_, err := b.Stat(domain.Fast, "link/victim.txt")
+	through("stat", err)
+	_, err = b.List(domain.Fast, "link")
+	through("list", err)
+	through("remove", b.Remove(domain.Fast, "link/victim.txt"))
+	through("remove all", b.RemoveAll(domain.Fast, "link/victim.txt"))
+	through("remove all sub", b.RemoveAll(domain.Slow, "link/sub"))
+	through("rename from", b.Rename(domain.Fast, "link/victim.txt", "x.txt"))
+	os.WriteFile(filepath.Join(f, "mine.txt"), []byte("mine"), 0o644)
+	through("rename to", b.Rename(domain.Fast, "mine.txt", "link/mine.txt"))
+	_, _, err = b.Hash(context.Background(), domain.Fast, "link/victim.txt", blake3hash, nil)
+	through("hash", err)
+	_, err = b.Copy(context.Background(), out.CopyRequest{From: domain.Fast, To: domain.Slow, Path: "link/victim.txt", NewHash: blake3hash})
+	through("copy from", err)
+	os.MkdirAll(filepath.Join(f, "a"), 0o755)
+	os.WriteFile(filepath.Join(f, "a/x.txt"), []byte("x"), 0o644)
+	os.Symlink(outside, filepath.Join(s, "a"))
+	_, err = b.Copy(context.Background(), out.CopyRequest{From: domain.Fast, To: domain.Slow, Path: "a/x.txt", NewHash: blake3hash})
+	through("copy into", err)
+	through("fast only", b.SetFastOnly("link", true))
+	through("pin", b.SetPinned("link/victim.txt", true))
+	through("remove listed", b.RemoveListed(domain.Fast, "link", []string{"link/victim.txt"}))
+	if b.FastOnly("link/victim.txt") || b.Pins("link") != nil {
+		t.Fatal("read through the link")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "a")); err == nil {
+		t.Fatal("wrote through the link")
+	}
+
+	// a symlinked file is read as itself, never as what it points to
+	os.Symlink(victim, filepath.Join(f, "file-link"))
+	if _, _, err := b.Hash(context.Background(), domain.Fast, "file-link", blake3hash, nil); err == nil {
+		t.Fatal("hashed what the link points to")
+	}
+	if _, err := b.Copy(context.Background(), out.CopyRequest{From: domain.Fast, To: domain.Slow, Path: "file-link", NewHash: blake3hash}); err == nil {
+		t.Fatal("copied what the link points to")
+	}
+
+	// deleting the link itself removes the link, never what it points to
+	if err := b.RemoveAll(domain.Fast, "link"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(f, "link")); err == nil {
+		t.Fatal("link still there")
+	}
+	if got, err := os.ReadFile(victim); err != nil || string(got) != "not ours" {
+		t.Fatalf("outside file touched: %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "sub")); err != nil {
+		t.Fatal("outside folder touched")
+	}
+}
+
+// RemoveListed removes the listed files, the service's own files and the folders left empty: nothing else.
+func TestRemoveListed(t *testing.T) {
+	b, f, _ := branches(t)
+	for _, p := range []string{"d/a.mov", "d/sub/b.mov", "d/new.mov", "d/sub/deeper/c.mov", "dd/a.mov"} {
+		os.MkdirAll(filepath.Dir(filepath.Join(f, p)), 0o755)
+		os.WriteFile(filepath.Join(f, p), []byte(p), 0o644)
+	}
+	os.MkdirAll(filepath.Join(f, "d/empty/inner"), 0o755)
+	if err := b.SetPinned("d/a.mov", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetFastOnly("d/sub", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RemoveListed(domain.Fast, "d", []string{"d/a.mov", "d/sub/b.mov", "d/sub/deeper/c.mov"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.RemoveListed(domain.Fast, "d", []string{"dd/a.mov"}); err == nil {
+		t.Fatal("a file outside the folder was accepted")
+	}
+	left := []string{}
+	filepath.WalkDir(f, func(p string, de iofs.DirEntry, err error) error {
+		if rel, _ := filepath.Rel(f, p); rel != "." {
+			left = append(left, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	want := "d d/new.mov dd dd/a.mov"
+	if got := strings.Join(left, " "); got != want {
+		t.Fatalf("left %q, want %q", got, want)
+	}
+	// with nothing unlisted, the folder goes too
+	if err := b.RemoveListed(domain.Fast, "d", []string{"d/new.mov"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(f, "d")); err == nil {
+		t.Fatal("d still there")
 	}
 }

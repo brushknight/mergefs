@@ -128,14 +128,14 @@ Every call takes `Authorization: Bearer <token>`, except `/healthz`. Errors are 
 | `GET /api/v1/search?q=&offset=&limit=` | Files and folders by name, case blind (with a slash: files by whole path), folders first, with `total`. |
 | `GET /api/v1/totals` | Files, folders, bytes, and how many are on fast and in safe storage. |
 | `GET /api/v1/files?path=` | One file: size, BLAKE3 of the slow copy, where it is, last verified. |
-| `POST /api/v1/moves` | `{"paths": […], "to": "fast"\|"slow", "force": false}` → `{"group": …, "jobs": […], "skipped": [{"path", "reason"}]}`. Folders expand to their files. A move to fast that would not fit is refused whole (409). |
+| `POST /api/v1/moves` | `{"paths": […], "to": "fast"\|"slow", "force": false}` → `{"group": …, "jobs": […], "skipped": [{"path", "reason"}]}`. Folders expand to their files. Instead of `paths`, `"query"` moves the files a search for it matches. A move to fast that would not fit is refused whole (409). |
 | `GET /api/v1/jobs?state=queued,running&limit=` | Jobs, newest first, with bytes done of total and the reason a job failed. |
 | `GET /api/v1/jobs/{id}`, `DELETE /api/v1/jobs/{id}` | One job; cancel a queued or running one (the source is never touched). |
 | `GET /api/v1/activity?limit=` | Each move as one line, newest first: files, state, bytes done, the file moving now, `speed` (bytes a second) and `seconds_left`; background copies counted apart. |
 | `DELETE /api/v1/activity/{id}` | Cancel every file of a move still waiting or moving. |
 | `GET /api/v1/events` | Server-sent events: `job`, `file`, `drives`, `scan`, `settings`. |
 | `POST /api/v1/files/rename` | `{"from", "to"}`: on both branches, never over anything. |
-| `DELETE /api/v1/files?path=&confirm=` | Removes a file, or a folder with everything in it, from both storages; `confirm` repeats the path. Refused while a job inside is open. |
+| `DELETE /api/v1/files?path=&confirm=&files=` | Removes a file, or a folder, from both storages; `confirm` repeats the path. A folder loses only the files the index counts, then the folders left empty; it is refused (409), with nothing deleted, when a storage holds a file there that is not counted yet, or when `files` (the count the person was shown) differs. Refused while a job inside is open, and for any path through a symlinked folder (400). |
 | `POST /api/v1/files/pin` | `{"path", "pinned"}`. |
 | `POST /api/v1/folders/fast-only` | `{"path", "fast_only"}`. |
 | `POST /api/v1/scan` | Scan both branches now. |

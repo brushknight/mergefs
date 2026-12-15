@@ -11,6 +11,9 @@ import (
 type Command struct {
 	Path    string `json:"path"`
 	Confirm string `json:"confirm"` // must repeat the path
+	// Files is how many files the person was shown for a folder: the delete is refused when the folder holds a
+	// different number. Optional.
+	Files *int `json:"files,omitempty"`
 }
 
 // Validate checks the request's shape.

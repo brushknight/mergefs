@@ -330,7 +330,7 @@ export function DeleteDialog({ row, onClose, onDeleted }: { row: Row; onClose: (
   const go = async () => {
     setBusy(true);
     try {
-      await api.remove(row.path);
+      await api.remove(row.path, folder ? (c?.files ?? 0) : undefined);
       onDeleted();
       onClose();
     } catch (e) {

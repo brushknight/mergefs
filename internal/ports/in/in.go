@@ -9,16 +9,18 @@ import (
 
 // Errors the use cases return to callers.
 var (
-	ErrBadPath   = errors.New("bad path")
-	ErrNotFound  = errors.New("not found")
-	ErrBusy      = errors.New("a job is running on this path: cancel it first")
-	ErrConfirm   = errors.New("confirm must repeat the path")
-	ErrConflict  = errors.New("the target path is taken")
-	ErrBadMove   = errors.New("to must be fast or slow")
-	ErrNotFolder = errors.New("not a folder")
-	ErrNotFile   = errors.New("not a file")
-	ErrFinished  = errors.New("the job has finished")
-	ErrBadQuery  = errors.New("bad query")
+	ErrBadPath  = errors.New("bad path")
+	ErrNotFound = errors.New("not found")
+	ErrBusy     = errors.New("a job is running on this path: cancel it first")
+	ErrConfirm  = errors.New("confirm must repeat the path")
+	ErrConflict = errors.New("the target path is taken")
+	// ErrNotAsShown: a folder holds other files than the person was shown; nothing was deleted.
+	ErrNotAsShown = errors.New("the folder changed since it was shown")
+	ErrBadMove    = errors.New("to must be fast or slow")
+	ErrNotFolder  = errors.New("not a folder")
+	ErrNotFile    = errors.New("not a file")
+	ErrFinished   = errors.New("the job has finished")
+	ErrBadQuery   = errors.New("bad query")
 
 	ErrTokenFromEnv = errors.New("the token is set by MERGEFS_TOKEN on the server: change it there")
 )

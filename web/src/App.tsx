@@ -221,7 +221,7 @@ function Main({ tok, onSignOut }: { tok: string; onSignOut: () => void }) {
     }
   };
 
-  const move = async (paths: string[], to: Location, name: string, force = false) => {
+  const move = async (paths: string[] | { query: string }, to: Location, name: string, force = false) => {
     try {
       const r = await api.move(paths, to, force);
       const changed = r.skipped.filter((s) => s.reason === "changed recently").map((s) => s.path);
@@ -321,13 +321,8 @@ function Main({ tok, onSignOut }: { tok: string; onSignOut: () => void }) {
 
   const allOf = async (to: Location) => {
     if (!found) return;
-    let items = found.items;
-    for (let off = items.length; off < found.total; off += 1000) {
-      const r = await api.search(found.query, off, 1000);
-      items = items.concat(r.items);
-    }
-    const files = items.filter((i) => i.kind === "file").map((i) => i.path);
-    void move(files, to, plural(files.length, "file"));
+    // the search, not every path: the service moves what it matches, however many that is
+    void move({ query: found.query }, to, plural(found.files, "file"));
   };
 
   const menuRow = menu?.row;

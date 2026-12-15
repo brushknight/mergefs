@@ -35,3 +35,17 @@ test("a folder: the button waits for its name", async ({ page }) => {
   await page.getByRole("button", { name: "Delete from both" }).click();
   await expect(row(page, "old_renders")).toHaveCount(0);
 });
+
+test("a folder that changed since the dialog opened is not deleted", async ({ page }) => {
+  await signIn(page);
+  // the service sees a different count than the dialog showed (as when a file arrived meanwhile)
+  await page.route(/\/api\/v1\/files\?.*files=/, (r) => r.continue({ url: r.request().url().replace(/files=\d+/, "files=99") }));
+  await row(page, "2026-11-20_travel").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete from both storages" }).click();
+  const d = page.getByRole("dialog", { name: "Delete 2026-11-20_travel?" });
+  await d.getByLabel("Type the folder name").fill("2026-11-20_travel");
+  await d.getByRole("button", { name: "Delete from both" }).click();
+  await expect(d).toContainText("look again");
+  await d.getByRole("button", { name: "Cancel" }).click();
+  await expect(row(page, "2026-11-20_travel")).toBeVisible();
+});

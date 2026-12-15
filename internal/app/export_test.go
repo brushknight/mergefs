@@ -121,3 +121,8 @@ func (s *Service) Job(ctx context.Context, id int64) (domain.Job, error) {
 func (s *Service) Jobs(ctx context.Context, states []domain.JobState, limit int) ([]domain.Job, error) {
 	return s.UseCases().Jobs.Handle(ctx, jobs.Query{States: states, Limit: limit})
 }
+
+// DeleteCounted deletes with the file count the person was shown.
+func (s *Service) DeleteCounted(ctx context.Context, p, confirm string, files int) error {
+	return s.UseCases().Delete.Handle(ctx, remove.Command{Path: p, Confirm: confirm, Files: &files})
+}

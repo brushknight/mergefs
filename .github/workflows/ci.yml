@@ -36,6 +36,16 @@ jobs:
       - run: make build
       - run: cd web && npx playwright install --with-deps chromium && npx playwright test
 
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - name: Swift tests against a stub server
+        run: make test-mac
+      - name: Build the unsigned app
+        run: make mac && test -x bin/mergefs.app/Contents/MacOS/mergefs && plutil -lint bin/mergefs.app/Contents/Info.plist
+
   stack:
     runs-on: ubuntu-latest
     steps:

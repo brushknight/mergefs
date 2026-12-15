@@ -10,13 +10,15 @@ import (
 
 // Command is the request as data.
 type Command struct {
-	Paths []string `json:"paths"`
+	Paths []string `json:"paths,omitempty"`
+	// Query moves the files a search for it matches, instead of Paths ("All to fast" on search results).
+	Query string `json:"query,omitempty"`
 }
 
 // Validate checks the request's shape; the rules on the files are the handler's.
 func (c Command) Validate() error {
-	if len(c.Paths) == 0 {
-		return fmt.Errorf("%w: paths is required", in.ErrBadPath)
+	if (len(c.Paths) == 0) == (c.Query == "") {
+		return fmt.Errorf("%w: give paths or a query", in.ErrBadPath)
 	}
 	return nil
 }

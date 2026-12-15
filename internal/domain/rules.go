@@ -19,6 +19,8 @@ var (
 	ErrHashMismatch    = errors.New("hash mismatch")
 	ErrNoRoom          = errors.New("not enough free space on fast")
 	ErrSlowExists      = errors.New("a different file is already at this path on slow")
+	// ErrThroughLink: a folder on the way to the path is a symlink; following it could leave the storage.
+	ErrThroughLink = errors.New("the path goes through a symlinked folder")
 )
 
 // CheckToSlow is the check made when a move to slow is asked for. force lets a file that changed recently through;

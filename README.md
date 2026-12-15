@@ -107,11 +107,11 @@ Every call takes `Authorization: Bearer <token>`, except `/healthz`.
 | `GET /api/v1/tree?path=&offset=&limit=` | One page of a folder's children, where each one is, the open job |
 | `GET /api/v1/search?q=`, `GET /api/v1/totals` | Find files and folders by name; count everything |
 | `GET /api/v1/files?path=` | One file: size, hash, where it is, last checked |
-| `POST /api/v1/moves` | `{"paths": [...], "to": "fast" \| "slow", "force": false}` |
+| `POST /api/v1/moves` | `{"paths": [...], "to": "fast" \| "slow", "force": false}`, or `"query"` instead of `paths` |
 | `GET /api/v1/activity`, `DELETE /api/v1/activity/{id}` | Each move as one line, with speed and time left; cancel a move |
 | `GET /api/v1/jobs`, `GET/DELETE /api/v1/jobs/{id}` | Jobs with progress; cancel one |
 | `GET /api/v1/events` | Server-sent events: jobs, files, drives |
-| `POST /api/v1/files/rename`, `DELETE /api/v1/files` | Rename on both drives; delete a file or folder from both (`confirm` repeats the path) |
+| `POST /api/v1/files/rename`, `DELETE /api/v1/files` | Rename on both drives; delete a file or folder from both (`confirm` repeats the path; a folder only as counted, `files`) |
 | `POST /api/v1/files/pin`, `POST /api/v1/folders/fast-only` | Keep a file on fast; never move a folder to safe storage |
 | `POST /api/v1/scan` | Scan both drives now |
 | `GET/PUT /api/v1/settings` | The merged folder's addresses, both folders; rotate the token |

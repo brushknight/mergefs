@@ -124,12 +124,13 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	code := 0
 	switch {
 	case errors.Is(err, in.ErrBadPath), errors.Is(err, in.ErrBadMove), errors.Is(err, in.ErrConfirm), errors.Is(err, in.ErrBadQuery),
-		errors.Is(err, in.ErrNotFolder), errors.Is(err, in.ErrNotFile), errors.Is(err, domain.ErrBadSetting):
+		errors.Is(err, in.ErrNotFolder), errors.Is(err, in.ErrNotFile), errors.Is(err, domain.ErrBadSetting),
+		errors.Is(err, domain.ErrThroughLink):
 		code = http.StatusBadRequest
 	case errors.Is(err, in.ErrNotFound):
 		code = http.StatusNotFound
 	case errors.Is(err, in.ErrBusy), errors.Is(err, in.ErrConflict), errors.Is(err, in.ErrFinished),
-		errors.Is(err, domain.ErrNoRoom), errors.Is(err, in.ErrTokenFromEnv):
+		errors.Is(err, domain.ErrNoRoom), errors.Is(err, in.ErrTokenFromEnv), errors.Is(err, in.ErrNotAsShown):
 		code = http.StatusConflict
 	}
 	if code == 0 {
@@ -236,7 +237,16 @@ func (s *Server) deleteFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "path is required")
 		return
 	}
-	if err := s.uc.Delete.Handle(r.Context(), remove.Command{Path: q.Get("path"), Confirm: q.Get("confirm")}); err != nil {
+	c := remove.Command{Path: q.Get("path"), Confirm: q.Get("confirm")}
+	if q.Has("files") { // a folder: how many files the person was shown
+		n, err := strconv.Atoi(q.Get("files"))
+		if err != nil || n < 0 {
+			writeErr(w, http.StatusBadRequest, "files must be a count")
+			return
+		}
+		c.Files = &n
+	}
+	if err := s.uc.Delete.Handle(r.Context(), c); err != nil {
 		s.fail(w, r, err)
 		return
 	}
@@ -284,23 +294,24 @@ func (s *Server) move(w http.ResponseWriter, r *http.Request) {
 	// one call for both commands: "to" picks one
 	var req struct {
 		Paths []string        `json:"paths"`
+		Query string          `json:"query"` // instead of paths: the files a search for it matches
 		To    domain.Location `json:"to"`
 		Force bool            `json:"force,omitempty"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	if len(req.Paths) == 0 {
-		writeErr(w, http.StatusBadRequest, "paths is required")
+	if (len(req.Paths) == 0) == (req.Query == "") {
+		writeErr(w, http.StatusBadRequest, "give paths or a query")
 		return
 	}
 	var res in.MoveResult
 	var err error
 	switch req.To {
 	case domain.Fast:
-		res, err = s.uc.MoveToFast.Handle(r.Context(), movetofast.Command{Paths: req.Paths})
+		res, err = s.uc.MoveToFast.Handle(r.Context(), movetofast.Command{Paths: req.Paths, Query: req.Query})
 	case domain.Slow:
-		res, err = s.uc.MoveToSlow.Handle(r.Context(), movetoslow.Command{Paths: req.Paths, Force: req.Force})
+		res, err = s.uc.MoveToSlow.Handle(r.Context(), movetoslow.Command{Paths: req.Paths, Query: req.Query, Force: req.Force})
 	default:
 		err = in.ErrBadMove
 	}

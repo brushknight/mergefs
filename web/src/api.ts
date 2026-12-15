@@ -216,14 +216,24 @@ export const api = {
   search: (text: string, offset = 0, limit = 100) =>
     call<Search>("GET", `/api/v1/search?q=${q(text)}&offset=${offset}&limit=${limit}`),
   file: (path: string) => call<FileInfo>("GET", `/api/v1/files?path=${q(path)}`),
-  move: (paths: string[], to: Location, force = false) =>
-    call<MoveResult>("POST", "/api/v1/moves", { paths, to, ...(force ? { force } : {}) }),
+  /** paths, or { query }: the files a search for it matches (the service expands it). */
+  move: (what: string[] | { query: string }, to: Location, force = false) =>
+    call<MoveResult>("POST", "/api/v1/moves", {
+      ...(Array.isArray(what) ? { paths: what } : what),
+      to,
+      ...(force ? { force } : {}),
+    }),
   cancelJob: (id: number) => call<unknown>("DELETE", `/api/v1/jobs/${id}`),
   cancelMove: (id: number) => call<unknown>("DELETE", `/api/v1/activity/${id}`),
   activity: (limit = 5) => call<Activity>("GET", `/api/v1/activity?limit=${limit}`),
   pin: (path: string, pinned: boolean) => call<MoveResult>("POST", "/api/v1/files/pin", { path, pinned }),
   fastOnly: (path: string, fast_only: boolean) => call<unknown>("POST", "/api/v1/folders/fast-only", { path, fast_only }),
-  remove: (path: string) => call<unknown>("DELETE", `/api/v1/files?path=${q(path)}&confirm=${q(path)}`),
+  /** files: for a folder, how many files the person was shown; the service refuses if it holds others. */
+  remove: (path: string, files?: number) =>
+    call<unknown>(
+      "DELETE",
+      `/api/v1/files?path=${q(path)}&confirm=${q(path)}${files === undefined ? "" : `&files=${files}`}`,
+    ),
   settings: () => call<Settings>("GET", "/api/v1/settings"),
   saveSettings: (s: { smb_address?: string; windows_address?: string }) =>
     call<{ settings: Settings }>("PUT", "/api/v1/settings", s),

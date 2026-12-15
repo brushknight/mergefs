@@ -44,6 +44,52 @@ func (b *Branches) abs(loc domain.Location, p string) string {
 	return filepath.Join(b.roots[loc], filepath.FromSlash(p))
 }
 
+// inside refuses a path when a folder on the way to it, below the branch root, is a symlink: the OS would follow it
+// out of the storage. With self, p itself must not be a symlink either (a folder something is done inside). A path
+// that is itself a link is otherwise used as the link (Lstat, Remove), never as what it points to.
+func (b *Branches) inside(loc domain.Location, p string, self bool) error {
+	parts := strings.Split(p, "/")
+	if !self {
+		parts = parts[:len(parts)-1]
+	}
+	cur := b.roots[loc]
+	for _, c := range parts {
+		if c == "" {
+			continue
+		}
+		cur = filepath.Join(cur, c)
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			return nil // missing: nothing below it to follow
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: %s on %s", domain.ErrThroughLink, p, loc)
+		}
+	}
+	return nil
+}
+
+// path is abs after inside: the way to p holds no symlinked folder.
+func (b *Branches) path(loc domain.Location, p string) (string, error) {
+	if err := b.inside(loc, p, false); err != nil {
+		return "", err
+	}
+	return b.abs(loc, p), nil
+}
+
+// dir is abs for a folder something is done in: neither it nor a folder above it is a symlink.
+func (b *Branches) dir(loc domain.Location, d string) (string, error) {
+	if err := b.inside(loc, d, true); err != nil {
+		return "", err
+	}
+	return b.abs(loc, d), nil
+}
+
+// openNoFollow opens a file for reading, refusing a symlink (a link is never read as what it points to).
+func openNoFollow(p string) (*os.File, error) {
+	return os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+}
+
 func other(loc domain.Location) domain.Location {
 	if loc == domain.Fast {
 		return domain.Slow
@@ -68,7 +114,11 @@ func entryOf(name string, fi iofs.FileInfo) out.Entry {
 
 // Stat describes path without following a symlink.
 func (b *Branches) Stat(loc domain.Location, p string) (out.Entry, error) {
-	fi, err := os.Lstat(b.abs(loc, p))
+	abs, err := b.path(loc, p)
+	if err != nil {
+		return out.Entry{}, err
+	}
+	fi, err := os.Lstat(abs)
 	if err != nil {
 		return out.Entry{}, err
 	}
@@ -77,7 +127,11 @@ func (b *Branches) Stat(loc domain.Location, p string) (out.Entry, error) {
 
 // List lists a folder (internal names included; the caller filters).
 func (b *Branches) List(loc domain.Location, dir string) ([]out.Entry, error) {
-	des, err := os.ReadDir(b.abs(loc, dir))
+	abs, err := b.dir(loc, dir)
+	if err != nil {
+		return nil, err
+	}
+	des, err := os.ReadDir(abs)
 	if err != nil {
 		return nil, err
 	}
@@ -95,6 +149,9 @@ func (b *Branches) List(loc domain.Location, dir string) ([]out.Entry, error) {
 // Walk visits every regular file and symlink under dir (or dir itself when it is a file).
 func (b *Branches) Walk(ctx context.Context, loc domain.Location, dir string, fn func(string, out.Entry) error, parts func(string)) error {
 	root := b.roots[loc]
+	if _, err := b.path(loc, dir); err != nil {
+		return err
+	}
 	return filepath.WalkDir(b.abs(loc, dir), func(abs string, de iofs.DirEntry, err error) error {
 		if err != nil {
 			if errors.Is(err, iofs.ErrNotExist) && abs != b.abs(loc, dir) {
@@ -136,7 +193,11 @@ func (b *Branches) RemovePart(loc domain.Location, p string) error {
 	if !strings.HasSuffix(p, domain.PartSuffix) {
 		return fmt.Errorf("not a part file: %s", p)
 	}
-	return os.Remove(b.abs(loc, p))
+	abs, err := b.path(loc, p)
+	if err != nil {
+		return err
+	}
+	return os.Remove(abs)
 }
 
 // Space is statfs of the branch root.
@@ -150,7 +211,10 @@ func (b *Branches) mkdirLike(loc domain.Location, dir string) error {
 	if dir == "" {
 		return nil
 	}
-	if fi, err := os.Stat(b.abs(loc, dir)); err == nil {
+	if _, err := b.dir(loc, dir); err != nil {
+		return err
+	}
+	if fi, err := os.Lstat(b.abs(loc, dir)); err == nil {
 		if !fi.IsDir() {
 			return fmt.Errorf("%s is not a folder on %s", dir, loc)
 		}
@@ -254,7 +318,11 @@ func statOf(fi iofs.FileInfo) domain.Stat {
 func (b *Branches) Hash(ctx context.Context, loc domain.Location, p string, newHash func() hash.Hash, progress func(int64)) ([]byte, domain.Stat, error) {
 	done := lowPriority()
 	defer done()
-	f, err := os.Open(b.abs(loc, p))
+	abs, err := b.path(loc, p)
+	if err != nil {
+		return nil, domain.Stat{}, err
+	}
+	f, err := openNoFollow(abs)
 	if err != nil {
 		return nil, domain.Stat{}, err
 	}
@@ -285,8 +353,15 @@ func (b *Branches) Hash(ctx context.Context, loc domain.Location, p string, newH
 func (b *Branches) Copy(ctx context.Context, req out.CopyRequest) (res out.CopyResult, err error) {
 	done := lowPriority()
 	defer done()
-	srcPath, dstPath := b.abs(req.From, req.Path), b.abs(req.To, req.Path)
-	src, err := os.Open(srcPath)
+	srcPath, err := b.path(req.From, req.Path)
+	if err != nil {
+		return res, err
+	}
+	dstPath, err := b.path(req.To, req.Path)
+	if err != nil {
+		return res, err
+	}
+	src, err := openNoFollow(srcPath)
 	if err != nil {
 		return res, err
 	}
@@ -407,7 +482,11 @@ func syncDir(dir string) error {
 // Remove removes one file, then the folders it leaves empty on loc while the other branch still has them (so the
 // merged folder looks the same).
 func (b *Branches) Remove(loc domain.Location, p string) error {
-	if err := os.Remove(b.abs(loc, p)); err != nil {
+	abs, err := b.path(loc, p)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(abs); err != nil {
 		return err
 	}
 	if err := syncDir(filepath.Dir(b.abs(loc, p))); err != nil {
@@ -429,7 +508,78 @@ func (b *Branches) RemoveAll(loc domain.Location, p string) error {
 	if p == "" {
 		return fmt.Errorf("refusing to remove a branch root")
 	}
-	return os.RemoveAll(b.abs(loc, p))
+	abs, err := b.path(loc, p)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(abs) // a link at p is removed as the link
+}
+
+// RemoveListed removes the listed files under dir (each must be under it), then the service's own files (pins,
+// fast-only marker) and every folder left empty, dir included. Anything else stays, and so do its folders.
+func (b *Branches) RemoveListed(loc domain.Location, dir string, files []string) error {
+	if dir == "" {
+		return fmt.Errorf("refusing to remove a branch root")
+	}
+	top, err := b.dir(loc, dir)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if !domain.Under(f, dir) || f == dir {
+			return fmt.Errorf("%s is not under %s", f, dir)
+		}
+	}
+	for _, f := range files {
+		abs, err := b.path(loc, f)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(abs); err != nil && !errors.Is(err, iofs.ErrNotExist) {
+			return err
+		}
+	}
+	fi, err := os.Lstat(top)
+	if errors.Is(err, iofs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return nil
+	}
+	return removeEmpty(top)
+}
+
+// removeEmpty removes the service's own files and the empty folders under dir, deepest first, then dir when empty.
+// It never follows a link and never removes anything else.
+func removeEmpty(dir string) error {
+	des, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, de := range des {
+		p := filepath.Join(dir, de.Name())
+		switch {
+		case de.Type()&os.ModeSymlink != 0:
+		case de.IsDir():
+			if err := removeEmpty(p); err != nil {
+				return err
+			}
+		case de.Name() == domain.PinsFile || de.Name() == domain.FastOnlyMarker:
+			if err := os.Remove(p); err != nil && !errors.Is(err, iofs.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	if err := os.Remove(dir); err != nil && !errors.Is(err, iofs.ErrNotExist) {
+		if rest, rerr := os.ReadDir(dir); rerr == nil && len(rest) > 0 {
+			return nil // something unlisted is left: the folder stays
+		}
+		return err
+	}
+	return nil
 }
 
 // Rename renames within one branch, never over anything, making missing folders. Folders the rename leaves empty
@@ -438,7 +588,15 @@ func (b *Branches) Rename(loc domain.Location, from, to string) error {
 	if err := b.mkdirLike(loc, domain.Parent(to)); err != nil {
 		return err
 	}
-	if err := renameNoReplace(b.abs(loc, from), b.abs(loc, to)); err != nil {
+	fromAbs, err := b.path(loc, from)
+	if err != nil {
+		return err
+	}
+	toAbs, err := b.path(loc, to)
+	if err != nil {
+		return err
+	}
+	if err := renameNoReplace(fromAbs, toAbs); err != nil {
 		return err
 	}
 	_ = syncDir(filepath.Dir(b.abs(loc, to)))
@@ -456,8 +614,11 @@ func (b *Branches) Rename(loc domain.Location, from, to string) error {
 
 // FastOnly reports whether path or a folder above it carries the fast-only marker on fast.
 func (b *Branches) FastOnly(p string) bool {
+	if b.inside(domain.Fast, p, true) != nil {
+		return false
+	}
 	for d := p; ; d = domain.Parent(d) {
-		if _, err := os.Stat(filepath.Join(b.abs(domain.Fast, d), domain.FastOnlyMarker)); err == nil {
+		if _, err := os.Lstat(filepath.Join(b.abs(domain.Fast, d), domain.FastOnlyMarker)); err == nil {
 			return true
 		}
 		if d == "" {
@@ -468,7 +629,11 @@ func (b *Branches) FastOnly(p string) bool {
 
 // SetFastOnly writes or removes the marker in dir on fast (making dir on fast when needed).
 func (b *Branches) SetFastOnly(dir string, on bool) error {
-	m := filepath.Join(b.abs(domain.Fast, dir), domain.FastOnlyMarker)
+	abs, err := b.dir(domain.Fast, dir)
+	if err != nil {
+		return err
+	}
+	m := filepath.Join(abs, domain.FastOnlyMarker)
 	if !on {
 		if err := os.Remove(m); err != nil && !errors.Is(err, iofs.ErrNotExist) {
 			return err
@@ -483,7 +648,11 @@ func (b *Branches) SetFastOnly(dir string, on bool) error {
 
 // Pins reads dir's pins file on fast.
 func (b *Branches) Pins(dir string) map[string]bool {
-	f, err := os.Open(filepath.Join(b.abs(domain.Fast, dir), domain.PinsFile))
+	abs, err := b.dir(domain.Fast, dir)
+	if err != nil {
+		return nil
+	}
+	f, err := openNoFollow(filepath.Join(abs, domain.PinsFile))
 	if err != nil {
 		return nil
 	}
@@ -501,6 +670,9 @@ func (b *Branches) Pins(dir string) map[string]bool {
 // SetPinned adds or removes a file's name in its folder's pins file (written whole, then renamed into place).
 func (b *Branches) SetPinned(p string, on bool) error {
 	dir, name := domain.Parent(p), domain.Base(p)
+	if _, err := b.dir(domain.Fast, dir); err != nil {
+		return err
+	}
 	pins := b.Pins(dir)
 	if pins == nil {
 		pins = map[string]bool{}

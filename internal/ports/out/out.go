@@ -131,6 +131,9 @@ type Branches interface {
 	// Remove removes one file, then the folders it leaves empty on loc that the other branch still has.
 	Remove(loc domain.Location, path string) error
 	RemoveAll(loc domain.Location, path string) error
+	// RemoveListed removes the listed files under dir, the service's own files there and the folders left empty;
+	// anything else stays. Folder delete uses it: only what the person was shown goes.
+	RemoveListed(loc domain.Location, dir string, files []string) error
 	// Rename moves a file or folder within one branch, never over anything, making missing folders.
 	Rename(loc domain.Location, from, to string) error
 	RemovePart(loc domain.Location, path string) error

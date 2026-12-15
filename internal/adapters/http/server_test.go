@@ -61,6 +61,7 @@ func (f *fake) File(_ context.Context, p string) (in.FileInfo, error) {
 
 type moveRequest struct {
 	Paths []string
+	Query string
 	To    domain.Location
 	Force bool
 }
@@ -98,10 +99,10 @@ func (f *fake) uc() usecases.UseCases {
 	return usecases.UseCases{
 		Commands: usecases.Commands{
 			MoveToFast: movetofast.HandlerFunc(func(ctx context.Context, c movetofast.Command) (in.MoveResult, error) {
-				return f.Move(ctx, moveRequest{Paths: c.Paths, To: domain.Fast})
+				return f.Move(ctx, moveRequest{Paths: c.Paths, Query: c.Query, To: domain.Fast})
 			}),
 			MoveToSlow: movetoslow.HandlerFunc(func(ctx context.Context, c movetoslow.Command) (in.MoveResult, error) {
-				return f.Move(ctx, moveRequest{Paths: c.Paths, To: domain.Slow, Force: c.Force})
+				return f.Move(ctx, moveRequest{Paths: c.Paths, Query: c.Query, To: domain.Slow, Force: c.Force})
 			}),
 			Pin: pin.HandlerFunc(func(ctx context.Context, c pin.Command) (in.MoveResult, error) {
 				return f.SetPinned(ctx, c.Path, c.Pinned)
@@ -110,6 +111,9 @@ func (f *fake) uc() usecases.UseCases {
 				return f.SetFastOnly(ctx, c.Path, c.FastOnly)
 			}),
 			Delete: remove.HandlerFunc(func(ctx context.Context, c remove.Command) error {
+				if c.Files != nil {
+					return f.call(fmt.Sprintf("delete %s %s files=%d", c.Path, c.Confirm, *c.Files))
+				}
 				return f.Delete(ctx, c.Path, c.Confirm)
 			}),
 			Rename: rename.HandlerFunc(func(ctx context.Context, c rename.Command) error {
@@ -460,5 +464,47 @@ func TestActivityCalls(t *testing.T) {
 	}
 	if got := strings.Join(f.calls, "|"); got != "activity 5|cancel group 3" {
 		t.Fatalf("calls %s", got)
+	}
+}
+
+// A folder delete carries the count the person was shown; a changed folder is 409, a path through a link 400.
+func TestDeleteCounted(t *testing.T) {
+	f, _, srv := setup()
+	defer srv.Close()
+	if code, _ := do(t, srv, "DELETE", "/api/v1/files?path=d&confirm=d&files=3", "", true); code != 200 {
+		t.Fatalf("delete %d", code)
+	}
+	if got := f.calls[len(f.calls)-1]; got != "delete d d files=3" {
+		t.Fatalf("call %q", got)
+	}
+	for _, bad := range []string{"x", "-1"} {
+		if code, _ := do(t, srv, "DELETE", "/api/v1/files?path=d&confirm=d&files="+bad, "", true); code != 400 {
+			t.Fatalf("files=%s: %d", bad, code)
+		}
+	}
+	f.err = fmt.Errorf("%w: d holds 4 files, not 3", in.ErrNotAsShown)
+	if code, m := do(t, srv, "DELETE", "/api/v1/files?path=d&confirm=d&files=3", "", true); code != 409 || !strings.Contains(m["error"].(string), "not 3") {
+		t.Fatalf("changed folder %d %v", code, m)
+	}
+	f.err = fmt.Errorf("%w: link/x", domain.ErrThroughLink)
+	if code, _ := do(t, srv, "DELETE", "/api/v1/files?path=link/x&confirm=link/x", "", true); code != 400 {
+		t.Fatalf("through a link %d", code)
+	}
+}
+
+// "All to safe" on search sends the search; paths or a query, never both, never neither.
+func TestMoveByQuery(t *testing.T) {
+	f, _, srv := setup()
+	defer srv.Close()
+	if code, _ := do(t, srv, "POST", "/api/v1/moves", `{"query":"c00","to":"slow","force":true}`, true); code != 202 {
+		t.Fatalf("query %d", code)
+	}
+	if f.moveReq.Query != "c00" || len(f.moveReq.Paths) != 0 || f.moveReq.To != domain.Slow || !f.moveReq.Force {
+		t.Fatalf("%+v", f.moveReq)
+	}
+	for _, body := range []string{`{"query":"c00","paths":["a"],"to":"fast"}`, `{"to":"fast"}`, `{"query":"","to":"fast"}`} {
+		if code, _ := do(t, srv, "POST", "/api/v1/moves", body, true); code != 400 {
+			t.Fatalf("%s: %d", body, code)
+		}
 	}
 }

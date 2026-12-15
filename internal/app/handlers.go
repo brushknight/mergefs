@@ -55,14 +55,20 @@ type moveReq struct {
 type MoveToFast struct{ s *Service }
 
 func (h MoveToFast) Handle(ctx context.Context, c movetofast.Command) (in.MoveResult, error) {
-	return h.s.move(ctx, moveReq{Paths: c.Paths, To: domain.Fast})
+	if err := c.Validate(); err != nil {
+		return in.MoveResult{}, err
+	}
+	return h.s.moveMatching(ctx, moveReq{Paths: c.Paths, To: domain.Fast}, c.Query)
 }
 
 // MoveToSlow handles commands/move_to_slow.
 type MoveToSlow struct{ s *Service }
 
 func (h MoveToSlow) Handle(ctx context.Context, c movetoslow.Command) (in.MoveResult, error) {
-	return h.s.move(ctx, moveReq{Paths: c.Paths, To: domain.Slow, Force: c.Force})
+	if err := c.Validate(); err != nil {
+		return in.MoveResult{}, err
+	}
+	return h.s.moveMatching(ctx, moveReq{Paths: c.Paths, To: domain.Slow, Force: c.Force}, c.Query)
 }
 
 // Pin handles commands/pin.
@@ -86,7 +92,7 @@ func (h Delete) Handle(ctx context.Context, c remove.Command) error {
 	if err := c.Validate(); err != nil {
 		return err
 	}
-	return h.s.remove(ctx, c.Path, c.Confirm)
+	return h.s.remove(ctx, c.Path, c.Confirm, c.Files)
 }
 
 // Rename handles commands/rename.

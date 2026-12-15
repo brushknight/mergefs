@@ -237,8 +237,9 @@ func (s *Service) rename(ctx context.Context, from, to string) error {
 }
 
 // remove deletes a file or folder from both branches: the only call that ever removes a slow copy. confirm must
-// repeat the path.
-func (s *Service) remove(ctx context.Context, path, confirm string) error {
+// repeat the path. A folder loses only the files the index lists (what the person was shown, files when given), and
+// is refused, with nothing deleted, when either branch holds a file the index does not count yet.
+func (s *Service) remove(ctx context.Context, path, confirm string, files *int) error {
 	p, err := cleanPath(path)
 	if err != nil {
 		return err
@@ -254,28 +255,32 @@ func (s *Service) remove(ctx context.Context, path, confirm string) error {
 	if err := s.busyUnder(ctx, p); err != nil {
 		return err
 	}
-	_, onF, err := s.exists(domain.Fast, p)
+	eF, onF, err := s.exists(domain.Fast, p)
 	if err != nil {
 		return err
 	}
-	_, onS, err := s.exists(domain.Slow, p)
+	eS, onS, err := s.exists(domain.Slow, p)
 	if err != nil {
 		return err
 	}
 	if !onF && !onS {
 		return fmt.Errorf("%w: %s", in.ErrNotFound, p)
 	}
-	if s.br.Pins(domain.Parent(p))[domain.Base(p)] {
-		_ = s.br.SetPinned(p, false)
-	}
-	if onF {
-		if err := s.br.RemoveAll(domain.Fast, p); err != nil {
+	folder := (onF && eF.Kind == out.KindDir) || (onS && eS.Kind == out.KindDir)
+	if folder {
+		if err := s.removeFolder(ctx, p, files, onF, onS); err != nil {
 			return err
 		}
-	}
-	if onS {
-		if err := s.br.RemoveAll(domain.Slow, p); err != nil {
-			return err
+	} else {
+		if s.br.Pins(domain.Parent(p))[domain.Base(p)] {
+			_ = s.br.SetPinned(p, false)
+		}
+		for _, loc := range []domain.Location{domain.Fast, domain.Slow} {
+			if (loc == domain.Fast && onF) || (loc == domain.Slow && onS) {
+				if err := s.br.RemoveAll(loc, p); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	for lp := range s.lost {
@@ -289,6 +294,59 @@ func (s *Service) remove(ctx context.Context, path, confirm string) error {
 	}
 	s.ev.Publish(domain.Event{Type: "file", Path: p})
 	s.ev.Publish(domain.Event{Type: "drives"})
+	return nil
+}
+
+// removeFolder checks a folder against the index, then removes the listed files from each branch it is on.
+func (s *Service) removeFolder(ctx context.Context, p string, files *int, onF, onS bool) error {
+	listed, err := s.store.FilesUnder(ctx, p)
+	if err != nil {
+		return err
+	}
+	if files != nil && *files != len(listed) {
+		return fmt.Errorf("%w: %s holds %d files, not %d: look again", in.ErrNotAsShown, p, len(listed), *files)
+	}
+	known := map[domain.Location]map[string]bool{domain.Fast: {}, domain.Slow: {}}
+	paths := make([]string, 0, len(listed))
+	for _, f := range listed {
+		paths = append(paths, f.Path)
+		known[domain.Fast][f.Path] = f.OnFast
+		known[domain.Slow][f.Path] = f.OnSlow
+	}
+	type part struct {
+		loc  domain.Location
+		path string
+	}
+	var parts []part
+	uncounted := 0
+	for _, loc := range []domain.Location{domain.Fast, domain.Slow} {
+		if (loc == domain.Fast && !onF) || (loc == domain.Slow && !onS) {
+			continue
+		}
+		err := s.br.Walk(ctx, loc, p, func(fp string, _ out.Entry) error {
+			if !known[loc][fp] {
+				uncounted++
+			}
+			return nil
+		}, func(pp string) { parts = append(parts, part{loc, pp}) })
+		if err != nil {
+			return err
+		}
+	}
+	if uncounted > 0 {
+		return fmt.Errorf("%w: %d files in %s are not counted yet (new, or just changed): nothing was deleted, look again in a minute",
+			in.ErrNotAsShown, uncounted, p)
+	}
+	for _, pt := range parts { // leftovers of copies that no longer run (no job is open under p)
+		_ = s.br.RemovePart(pt.loc, pt.path)
+	}
+	for _, loc := range []domain.Location{domain.Fast, domain.Slow} {
+		if (loc == domain.Fast && onF) || (loc == domain.Slow && onS) {
+			if err := s.br.RemoveListed(loc, p, paths); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
