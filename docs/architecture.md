@@ -45,7 +45,11 @@ internal/
     watch/                     fsnotify on fast
     events/                    fan-out of events to listeners
     clock/                     time.Now
-web/                           Vite + React + TypeScript + shadcn/ui: App.tsx, Tree.tsx, Drives.tsx, api.ts
+web/                           Vite + React + TypeScript + shadcn/ui: App.tsx, List.tsx, Storages.tsx, Dialogs.tsx,
+                               rows.ts (the row labels), api.ts; drawings and icons in src/art, src/icons
+mac/                           the macOS menu-bar app (SwiftUI), a REST client only
+  Sources/MergefsKit/          client, models, what the panel shows, settings (token in the Keychain)
+  Sources/MergefsApp/          the menu-bar panel, a window with the same panel, Settings
 deploy/
   compose.yml, .env.example    mergefs-mount + mergefs
   mount/                       the mergerfs container
@@ -99,3 +103,4 @@ it as "name (kept n)" if that is taken): it is never marked stale, so never over
 - Adapters: SQLite path ranges and the queue, the copier, pins and markers, mount info, the watcher after a rename,
   the token file, every REST handler with fake handlers, every MCP tool through the SDK client.
 - `web/e2e`: Playwright on the real binary. `deploy/mount/test`, `deploy/test`: the containers on docker:dind.
+- `mac/Tests`: the Swift client and panel against a stub HTTP server on 127.0.0.1.

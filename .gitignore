@@ -25,3 +25,5 @@
 *.test
 .DS_Store
 /web/*.tsbuildinfo
+/mac/.build/
+/mac/.swiftpm/

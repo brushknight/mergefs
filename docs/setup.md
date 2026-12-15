@@ -154,6 +154,15 @@ For Claude Code:
 claude mcp add --transport http mergefs http://<host>:8080/mcp --header "Authorization: Bearer <token>"
 ```
 
+## macOS app
+
+A menu-bar app: both storages, the move that runs (with cancel), the last moves (each can go back the other way),
+Open folder and Open mergefs (the web app). Settings: the server's address and token (kept in the Keychain), and
+where the merged folder is mounted on this Mac; left empty, Open folder opens the server's SMB address.
+
+`make mac` builds `bin/mergefs.app` (macOS 14 or later, Xcode command line tools). It is not signed: the first time,
+right-click it and choose Open.
+
 ## Tests
 
 | Command | What |
@@ -162,4 +171,5 @@ claude mcp add --transport http mergefs http://<host>:8080/mcp --header "Authori
 | `make test-linux` | The same in a Linux container (the copier's Linux-only calls) |
 | `make e2e` | Playwright on the real binary: sign in, moves, search, menu, delete, settings, trouble, dark |
 | `make test-mount`, `make test-stack` | The containers on a throwaway Docker host (docker:dind): restarts, hard kills, renames and deletes through the merged folder, a kill in the middle of a copy |
+| `make test-mac` | The macOS app's client and panel against a stub server |
 | `make image-multiarch` | Both images for amd64 and arm64 |

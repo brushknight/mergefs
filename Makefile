@@ -1,13 +1,14 @@
 # mergefs: make test (Go tests here), make test-linux (the same in a Linux container: the copier's Linux-only calls),
 # make e2e (Playwright on the real binary), make test-mount and make test-stack (containers on a throwaway Docker
-# host), make build (web app embedded), make image, make image-multiarch.
+# host), make build (web app embedded), make image, make image-multiarch, make mac (the macOS app, unsigned, into
+# bin/mergefs.app) and make test-mac (its Swift tests against a stub server).
 GO_IMAGE ?= golang:1.26-bookworm
 IMAGE ?= mergefs:latest
 MOUNT_IMAGE ?= mergefs-mount:latest
 PLATFORMS ?= linux/amd64,linux/arm64
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: test test-linux test-mount test-stack web build image image-multiarch e2e hero clean
+.PHONY: test test-linux test-mount test-stack web build image image-multiarch e2e hero clean mac test-mac
 
 test:
 	@test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; echo 'gofmt needed'; exit 1; }
@@ -54,6 +55,16 @@ hero:
 	img2webp -loop 0 -mixed -d 67 -q 80 -o assets/hero.webp $(HERO_TMP)/f*.png
 	cp $(HERO_TMP)/still.png assets/hero.png
 	@ls -l assets/hero.webp assets/hero.png
+
+mac:
+	cd mac && swift build -c release --product mergefs
+	mkdir -p bin/mergefs.app/Contents/MacOS
+	cp "$$(cd mac && swift build -c release --show-bin-path)/mergefs" bin/mergefs.app/Contents/MacOS/mergefs
+	sed 's/VERSION/$(patsubst v%,%,$(VERSION))/' mac/app/Info.plist > bin/mergefs.app/Contents/Info.plist
+	@echo "bin/mergefs.app (unsigned: right-click, Open, the first time)"
+
+test-mac:
+	cd mac && swift test
 
 clean:
 	rm -rf bin web/dist
